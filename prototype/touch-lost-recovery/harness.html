@@ -259,15 +259,27 @@ function render() {
       menu.style.left = token.x + 'px'
       menu.style.top = token.y + 'px'
       menu.innerHTML = `<button class="reassign">Reassign</button><button class="delete">Delete</button>`
-      menu.querySelector('.reassign').onclick = () => {
+      const doReassign = () => {
         recovery = RecoveryFlow.reduce(recovery, { type: 'MENU_SELECT_REASSIGN', tokenId: token.id })
         syncLog(); render()
       }
-      menu.querySelector('.delete').onclick = () => {
+      const doDelete = () => {
         recovery = RecoveryFlow.reduce(recovery, { type: 'MENU_SELECT_DELETE', tokenId: token.id })
         delete tokens[token.id]
         syncLog(); render()
       }
+      // #stage's touchstart handler calls preventDefault() on every touch it
+      // sees, which per spec suppresses the synthetic click a touch tap
+      // would otherwise produce — so a touch tap on these buttons never
+      // fired onclick at all (only a mouse click did). Handle touchend on
+      // the buttons directly, with stopPropagation so the tap doesn't also
+      // fall through to stage's own touch handling.
+      const reassignBtn = menu.querySelector('.reassign')
+      const deleteBtn = menu.querySelector('.delete')
+      reassignBtn.onclick = doReassign
+      deleteBtn.onclick = doDelete
+      reassignBtn.addEventListener('touchend', (e) => { e.preventDefault(); e.stopPropagation(); doReassign() }, { passive: false })
+      deleteBtn.addEventListener('touchend', (e) => { e.preventDefault(); e.stopPropagation(); doDelete() }, { passive: false })
       stage.appendChild(menu)
       overlayEls[token.id] = menu
     } else if (phase === 'awaiting-reassign') {
