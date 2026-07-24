@@ -194,17 +194,53 @@ document.getElementById('reset').onclick = () => {
   render()
 }
 
+// Token elements are created once and mutated in place — NEVER torn down
+// and recreated while they might still be a touch's target. Touch event
+// targeting is fixed at touchstart and does not retarget for the life of
+// the touch, even across DOM mutations; a full `stage.innerHTML = ''`
+// rebuild (the original approach) detaches the very element a touchmove or
+// touchend is still addressed to, and a detached element has no path left
+// to bubble to `stage` — the event is delivered nowhere and silently
+// vanishes. That's what made a bound token's touchend/touchcancel disappear
+// entirely on real hardware: render() ran on every touchmove, destroying
+// the token div the finger was still on before it could ever release.
+const tokenEls = {}
+const overlayEls = {}
+
+function removeOverlay(tokenId) {
+  if (overlayEls[tokenId]) {
+    overlayEls[tokenId].remove()
+    overlayEls[tokenId] = null
+  }
+}
+
 function render() {
-  stage.innerHTML = ''
+  for (const id of Object.keys(tokenEls)) {
+    if (!tokens[id]) {
+      tokenEls[id].remove()
+      delete tokenEls[id]
+      removeOverlay(id)
+    }
+  }
+
   for (const token of Object.values(tokens)) {
     const phase = tokenPhase(token.id)
-    const el = document.createElement('div')
+    let el = tokenEls[token.id]
+    if (!el) {
+      el = document.createElement('div')
+      el.textContent = token.id
+      stage.appendChild(el)
+      tokenEls[token.id] = el
+    }
     el.className = 'token ' + (phase ? (phase === 'grace' ? 'grace' : 'menu-phase') : (token.boundTouchId != null ? 'bound' : 'unbound'))
     el.style.left = token.x + 'px'
     el.style.top = token.y + 'px'
-    el.textContent = token.id
-    stage.appendChild(el)
 
+    // Overlays (grace countdown / menu / awaiting-reassign label) are never
+    // a touch's target mid-drag — the finger is on the token itself, and by
+    // the time a menu exists the contact that touched it is long gone — so
+    // rebuilding these fresh each render is safe.
+    removeOverlay(token.id)
     if (phase === 'grace') {
       const record = recovery.records[token.id]
       const remaining = RecoveryFlow.msRemaining(record, clockNow())
@@ -215,6 +251,7 @@ function render() {
       label.style.color = '#f0b429'
       label.textContent = Math.ceil(remaining) + 'ms — reappear nearby to heal'
       stage.appendChild(label)
+      overlayEls[token.id] = label
     } else if (phase === 'menu') {
       const menu = document.createElement('div')
       menu.className = 'recovery-menu'
@@ -231,6 +268,7 @@ function render() {
         syncLog(); render()
       }
       stage.appendChild(menu)
+      overlayEls[token.id] = menu
     } else if (phase === 'awaiting-reassign') {
       const label = document.createElement('div')
       label.className = 'awaiting-label'
@@ -238,6 +276,7 @@ function render() {
       label.style.top = token.y + 'px'
       label.textContent = 'tap anywhere to place ' + token.id
       stage.appendChild(label)
+      overlayEls[token.id] = label
     }
   }
 
