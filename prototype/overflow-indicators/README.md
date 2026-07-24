@@ -116,4 +116,26 @@ start prototype\overflow-indicators\harness.html
 
 ## Answer
 
-_Pending real-hardware validation — not yet confirmed._
+**Confirmed on real touch hardware.** The single grouped badge — two icon
+chips (🧩 tokens-in-viewport, ✋ live-contact-count), tri-state color, top-
+right of the canvas and inset clear of the chat sidebar — read clearly
+while actively dragging/gesturing, matching the bar #6/#7/#8 set.
+
+- **Placement (open question 1):** confirmed clear of the sidebar and the
+  radial menu during real use.
+- **Legibility (open question 2):** confirmed noticeable without being
+  distracting during normal play.
+- **Live vs. on-release viewport-count updates (open question 3):** no
+  noticeable difference on hardware between the two. Since they're
+  indistinguishable in practice, go with **on pan/zoom end** — it's the
+  cheaper of the two and there's no legibility cost to paying for the
+  simpler one.
+- **Band thresholds (open question in "Design"):** the tested defaults
+  held — `moderate` at headroom ≤2, `running-out` at headroom ≤0 (i.e. the
+  ceiling itself) — no retuning needed.
+
+Design direction ("works for now"): this specific badge look is a
+placeholder good enough to lock in the *mechanism* (single grouped badge,
+tri-state color, top-right-of-canvas placement, on-release viewport-count
+updates) — the exact visual polish may still get revisited later, but not
+as a blocker for the spec.
