@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Overflow-ceiling indicators — Multitouch20 (#15)</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%; overflow: hidden;
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: #0d1117; color: #e6edf3;
+    -webkit-user-select: none; user-select: none;
+  }
+
+  /* ---- board (stand-in for the Roll20 canvas) ---- */
+  #board { position: absolute; inset: 0; overflow: hidden; touch-action: none; cursor: grab; }
+  #world {
+    position: absolute; left: 0; top: 0; width: 0; height: 0;
+    transform-origin: 0 0;
+    background-image:
+      linear-gradient(rgba(255,255,255,0.06) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,0.06) 1px, transparent 1px);
+    background-size: 100px 100px;
+  }
+  .token {
+    position: absolute; width: 56px; height: 56px; margin: -28px 0 0 -28px;
+    border-radius: 50%; border: 2px solid rgba(255,255,255,0.6);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 12px; font-weight: 600; color: #0d1117; pointer-events: none;
+  }
+
+  /* ---- mock radial menu (for overlap checking) ---- */
+  #radial {
+    position: absolute; width: 180px; height: 180px; margin: -90px 0 0 -90px;
+    border-radius: 50%; border: 3px dashed #d2a8ff; background: rgba(163,113,247,0.18);
+    display: none; align-items: center; justify-content: center; text-align: center;
+    font-size: 12px; color: #d2a8ff; z-index: 40; cursor: move;
+  }
+  #radial.shown { display: flex; }
+
+  /* ---- shared indicator look ---- */
+  .indicator {
+    position: fixed; z-index: 30; pointer-events: none;
+    transition: background 150ms ease, border-color 150ms ease, opacity 200ms ease, transform 150ms ease;
+  }
+  .quiet { opacity: 0.55; }
+  .prominent { animation: pulseWarn 900ms ease-in-out infinite; }
+  @keyframes pulseWarn {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(248,81,73,0.55); }
+    50% { box-shadow: 0 0 0 8px rgba(248,81,73,0); }
+  }
+
+  /* ---- Variant A: corner badges ---- */
+  #variantA .pill {
+    padding: 8px 14px; border-radius: 999px; font-size: 13px;
+    background: rgba(22,27,34,0.85); border: 1px solid #30363d;
+  }
+  #variantA .pill.prominent { background: rgba(248,81,73,0.25); border-color: #f85149; color: #ffdcd9; }
+  #variantA #tokenBadgeA { position: fixed; top: 14px; left: 14px; }
+  #variantA #touchBadgeA { position: fixed; top: 14px; right: 14px; }
+
+  /* ---- Variant B: shared edge strip ---- */
+  #variantB #stripB {
+    position: fixed; left: 0; right: 0; bottom: 0; display: flex;
+    height: 30px; background: rgba(22,27,34,0.9); border-top: 1px solid #30363d;
+    font-size: 12px; transition: height 150ms ease;
+  }
+  #variantB #stripB.tall { height: 46px; font-size: 14px; }
+  #variantB .half {
+    flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px;
+    border-right: 1px solid #30363d;
+  }
+  #variantB .half:last-child { border-right: none; }
+  #variantB .half.prominent { background: rgba(248,81,73,0.28); color: #ffdcd9; }
+
+  /* ---- Variant C: point-of-action anchored ---- */
+  #ringC {
+    position: fixed; border-radius: 50%; border: 2px solid rgba(88,166,255,0.55);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 13px; font-weight: 700; color: #58a6ff;
+  }
+  #ringC.prominent { border-color: #f85149; border-width: 4px; color: #ffdcd9; }
+  #chipC {
+    position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+    padding: 6px 14px; border-radius: 999px; font-size: 13px;
+    background: rgba(22,27,34,0.85); border: 1px solid #30363d; opacity: 0.15;
+    transition: opacity 250ms ease, background 150ms ease, border-color 150ms ease;
+  }
+  #chipC.active { opacity: 1; }
+  #chipC.prominent { background: rgba(248,81,73,0.25); border-color: #f85149; color: #ffdcd9; }
+
+  /* ---- variant switcher (per prototype/UI.md convention) ---- */
+  #switcher {
+    position: fixed; bottom: 8px; left: 50%; transform: translateX(-50%);
+    z-index: 60; display: flex; align-items: center; gap: 10px;
+    background: #1f6feb; color: #fff; border-radius: 999px;
+    padding: 8px 6px 8px 14px; font-size: 13px; box-shadow: 0 4px 14px rgba(0,0,0,0.4);
+  }
+  #switcher button {
+    width: 28px; height: 28px; border-radius: 50%; border: none;
+    background: rgba(255,255,255,0.2); color: #fff; font-size: 15px; cursor: pointer;
+  }
+  #switcher button:active { background: rgba(255,255,255,0.4); }
+
+  /* ---- control panel ---- */
+  #panel {
+    position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+    z-index: 50; width: min(560px, 92vw); max-height: 44vh; overflow: auto;
+    background: rgba(13,17,23,0.92); border: 1px solid #30363d; border-radius: 10px;
+    padding: 10px 14px; font-size: 12px; line-height: 1.5;
+  }
+  #panel h1 { font-size: 13px; margin: 0 0 6px; }
+  #panel .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
+  #panel label { display: flex; align-items: center; gap: 4px; }
+  #panel input[type="number"] { width: 56px; }
+  #panel button { font-size: 12px; padding: 4px 8px; }
+  #panel .muted { color: #8b949e; }
+  #panel #collapseBtn { position: absolute; top: 6px; right: 8px; background: none; border: none; color: #8b949e; cursor: pointer; }
+  #simRow { display: flex; flex-wrap: wrap; gap: 4px; }
+  #simRow button { width: 26px; height: 22px; padding: 0; }
+  #simRow button.on { background: #f85149; color: #fff; }
+</style>
+</head>
+<body>
+
+<div id="board">
+  <div id="world"></div>
+  <div id="radial">mock radial menu<br><span class="muted">(#radial-menu stand-in)</span></div>
+</div>
+
+<!-- Variant A: static corner badges -->
+<div id="variantA" style="display:none">
+  <div id="tokenBadgeA" class="indicator pill quiet">🧩 Tokens in view <b id="tokenCountA">0</b></div>
+  <div id="touchBadgeA" class="indicator pill quiet">✋ Touches <b id="touchCountA">0</b>/<span id="maxA">–</span></div>
+</div>
+
+<!-- Variant B: single shared edge strip -->
+<div id="variantB" style="display:none">
+  <div id="stripB" class="indicator">
+    <div id="tokenHalfB" class="half">🧩 Tokens in view <b id="tokenCountB">0</b></div>
+    <div id="touchHalfB" class="half">✋ Touches <b id="touchCountB">0</b>/<span id="maxB">–</span></div>
+  </div>
+</div>
+
+<!-- Variant C: point-of-action anchored -->
+<div id="variantC" style="display:none">
+  <div id="ringC" class="indicator" style="display:none"></div>
+  <div id="chipC" class="indicator">🧩 <b id="tokenCountC">0</b> in view</div>
+</div>
+
+<div id="switcher">
+  <button id="prevBtn">&#8592;</button>
+  <span id="variantLabel">A — Corner badges</span>
+  <button id="nextBtn">&#8594;</button>
+</div>
+
+<div id="panel">
+  <button id="collapseBtn">▲</button>
+  <h1>Overflow-ceiling indicators — prototype (#15)</h1>
+  <div class="row muted">
+    One-finger drag on empty board = pan. Two-finger = pinch-zoom. Real touches drive
+    the live-contact-count for real; the numbered buttons below fake extra contacts so
+    the threshold can be reached from a desk without real hardware.
+  </div>
+  <div class="row">
+    <span>navigator.maxTouchPoints: <b id="reportedMax">–</b></span>
+    <label>ceiling override <input type="number" id="maxOverride" min="1" value="10"></label>
+    <span class="muted">threshold = override − 2</span>
+  </div>
+  <div class="row">
+    <span>tokens: <b id="tokenTotal">0</b></span>
+    <button id="addToken">+ add</button>
+    <button id="removeToken">− remove</button>
+    <button id="scatterTokens">scatter</button>
+  </div>
+  <div class="row">
+    <span>viewport count updates:</span>
+    <label><input type="radio" name="updateMode" value="live" checked> live (every frame)</label>
+    <label><input type="radio" name="updateMode" value="settle"> on pan/zoom end</label>
+  </div>
+  <div class="row">
+    <label><input type="checkbox" id="radialToggle"> show mock radial menu</label>
+    <button id="radialPlace">place at last touch</button>
+  </div>
+  <div class="row">
+    <span>simulate contacts:</span>
+    <div id="simRow"></div>
+    <button id="simClear">clear</button>
+  </div>
+  <div class="row">
+    <button id="resetAll">reset scene</button>
+  </div>
+</div>
+
+<script src="indicators.js"></script>
+<script>
+(function () {
+  const board = document.getElementById('board');
+  const world = document.getElementById('world');
+  const radial = document.getElementById('radial');
+
+  const WORLD_W = 3000, WORLD_H = 2000;
+
+  // ---- view state ----
+  let view = { offsetX: WORLD_W / 2 - 400, offsetY: WORLD_H / 2 - 300, width: innerWidth, height: innerHeight, scale: 1 };
+  let panActive = false;
+  let panFadeTimer = null;
+
+  function applyTransform() {
+    world.style.transform = 'scale(' + view.scale + ') translate(' + (-view.offsetX) + 'px, ' + (-view.offsetY) + 'px)';
+  }
+  addEventListener('resize', function () { view.width = innerWidth; view.height = innerHeight; });
+
+  // ---- tokens (world-space) ----
+  let tokens = [];
+  let tokenSeq = 0;
+  const colors = ['#f0883e', '#58a6ff', '#3fb950', '#d2a8ff', '#f85149', '#eac54f'];
+  function addToken(x, y) {
+    tokenSeq++;
+    tokens.push({
+      id: tokenSeq,
+      x: x != null ? x : Math.random() * WORLD_W,
+      y: y != null ? y : Math.random() * WORLD_H,
+      color: colors[tokenSeq % colors.length],
+    });
+    renderTokens();
+  }
+  function removeToken() { tokens.pop(); renderTokens(); }
+  function renderTokens() {
+    world.querySelectorAll('.token').forEach(function (el) { el.remove(); });
+    tokens.forEach(function (t) {
+      const el = document.createElement('div');
+      el.className = 'token';
+      el.style.left = t.x + 'px';
+      el.style.top = t.y + 'px';
+      el.style.background = t.color;
+      el.textContent = 'T' + t.id;
+      world.appendChild(el);
+    });
+    document.getElementById('tokenTotal').textContent = String(tokens.length);
+  }
+  function seedTokens() {
+    tokens = []; tokenSeq = 0;
+    // scattered around and beyond the initial viewport so panning moves some in/out of view
+    const seeds = [
+      [view.offsetX + 150, view.offsetY + 120], [view.offsetX + 500, view.offsetY + 260],
+      [view.offsetX + 900, view.offsetY + 180], [view.offsetX - 300, view.offsetY + 400],
+      [view.offsetX + 200, view.offsetY - 250], [view.offsetX + 1200, view.offsetY + 500],
+    ];
+    seeds.forEach(function (p) { addToken(p[0], p[1]); });
+  }
+
+  // ---- touch tracking (real + simulated) ----
+  const realTouches = new Map();   // identifier -> {x,y}
+  const simTouches = new Map();    // slot -> {x,y}
+  let lastTouchScreenPos = { x: innerWidth / 2, y: innerHeight / 2 };
+
+  function allTouchPoints() {
+    return Array.from(realTouches.values()).concat(Array.from(simTouches.values()));
+  }
+
+  function markPanActive() {
+    panActive = true;
+    if (panFadeTimer) { clearTimeout(panFadeTimer); panFadeTimer = null; }
+  }
+  function schedulePanFadeIfIdle() {
+    if (realTouches.size > 0) return;
+    if (panFadeTimer) clearTimeout(panFadeTimer);
+    panFadeTimer = setTimeout(function () { panActive = false; }, 600);
+  }
+
+  // one real touch -> pan, two real touches -> pinch-zoom (anchored at viewport center)
+  let gestureStartDist = null;
+  let gestureStartScale = null;
+  let panStart = null; // {touchX, touchY, offsetX, offsetY} for the primary touch
+
+  function realTouchArray(e) {
+    const out = [];
+    for (let i = 0; i < e.touches.length; i++) out.push(e.touches[i]);
+    return out;
+  }
+
+  board.addEventListener('touchstart', function (e) {
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      realTouches.set(t.identifier, { x: t.clientX, y: t.clientY });
+      lastTouchScreenPos = { x: t.clientX, y: t.clientY };
+    }
+    markPanActive();
+    const live = realTouchArray(e);
+    if (live.length === 1) {
+      panStart = { x: live[0].clientX, y: live[0].clientY, offsetX: view.offsetX, offsetY: view.offsetY };
+      gestureStartDist = null;
+    } else if (live.length >= 2) {
+      const dx = live[0].clientX - live[1].clientX, dy = live[0].clientY - live[1].clientY;
+      gestureStartDist = Math.sqrt(dx * dx + dy * dy);
+      gestureStartScale = view.scale;
+      panStart = null;
+    }
+  }, { passive: true });
+
+  board.addEventListener('touchmove', function (e) {
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (realTouches.has(t.identifier)) realTouches.set(t.identifier, { x: t.clientX, y: t.clientY });
+      lastTouchScreenPos = { x: t.clientX, y: t.clientY };
+    }
+    markPanActive();
+    const live = realTouchArray(e);
+    if (live.length === 1 && panStart) {
+      view.offsetX = panStart.offsetX - (live[0].clientX - panStart.x) / view.scale;
+      view.offsetY = panStart.offsetY - (live[0].clientY - panStart.y) / view.scale;
+      applyTransform();
+    } else if (live.length >= 2 && gestureStartDist) {
+      const dx = live[0].clientX - live[1].clientX, dy = live[0].clientY - live[1].clientY;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      view.scale = Math.min(2.5, Math.max(0.4, gestureStartScale * (dist / gestureStartDist)));
+      applyTransform();
+    }
+  }, { passive: true });
+
+  function endTouches(e) {
+    for (let i = 0; i < e.changedTouches.length; i++) realTouches.delete(e.changedTouches[i].identifier);
+    const live = realTouchArray(e);
+    if (live.length === 0) { panStart = null; gestureStartDist = null; schedulePanFadeIfIdle(); }
+    else if (live.length === 1) { panStart = { x: live[0].clientX, y: live[0].clientY, offsetX: view.offsetX, offsetY: view.offsetY }; gestureStartDist = null; }
+  }
+  board.addEventListener('touchend', endTouches, { passive: true });
+  board.addEventListener('touchcancel', endTouches, { passive: true });
+
+  // mouse fallback: desk-check panning only — deliberately NOT counted as a touch contact
+  let mousePan = null;
+  board.addEventListener('mousedown', function (e) {
+    mousePan = { x: e.clientX, y: e.clientY, offsetX: view.offsetX, offsetY: view.offsetY };
+  });
+  addEventListener('mousemove', function (e) {
+    if (!mousePan) return;
+    view.offsetX = mousePan.offsetX - (e.clientX - mousePan.x) / view.scale;
+    view.offsetY = mousePan.offsetY - (e.clientY - mousePan.y) / view.scale;
+    applyTransform();
+  });
+  addEventListener('mouseup', function () { mousePan = null; });
+
+  // ---- simulated contacts (desk-testing the threshold without real hardware) ----
+  const SIM_SLOTS = 12;
+  const simRow = document.getElementById('simRow');
+  for (let i = 1; i <= SIM_SLOTS; i++) {
+    const btn = document.createElement('button');
+    btn.textContent = String(i);
+    btn.addEventListener('click', function () {
+      if (simTouches.has(i)) {
+        simTouches.delete(i);
+        btn.classList.remove('on');
+      } else {
+        const angle = (i / SIM_SLOTS) * Math.PI * 2;
+        simTouches.set(i, {
+          x: innerWidth / 2 + Math.cos(angle) * 140,
+          y: innerHeight / 2 + Math.sin(angle) * 140,
+        });
+        btn.classList.add('on');
+      }
+    });
+    simRow.appendChild(btn);
+  }
+  document.getElementById('simClear').addEventListener('click', function () {
+    simTouches.clear();
+    simRow.querySelectorAll('button').forEach(function (b) { b.classList.remove('on'); });
+  });
+
+  // ---- controls: max override, tokens, update mode, radial mock, reset ----
+  const reportedMax = (typeof navigator.maxTouchPoints === 'number' && navigator.maxTouchPoints > 0) ? navigator.maxTouchPoints : null;
+  document.getElementById('reportedMax').textContent = reportedMax != null ? String(reportedMax) : 'unsupported';
+  const maxOverride = document.getElementById('maxOverride');
+  maxOverride.value = reportedMax != null ? reportedMax : 10;
+  document.getElementById('maxA').textContent = maxOverride.value;
+  document.getElementById('maxB').textContent = maxOverride.value;
+  maxOverride.addEventListener('input', function () {
+    document.getElementById('maxA').textContent = maxOverride.value;
+    document.getElementById('maxB').textContent = maxOverride.value;
+  });
+
+  document.getElementById('addToken').addEventListener('click', function () { addToken(); });
+  document.getElementById('removeToken').addEventListener('click', function () { removeToken(); });
+  document.getElementById('scatterTokens').addEventListener('click', seedTokens);
+
+  let updateMode = 'live';
+  document.querySelectorAll('input[name="updateMode"]').forEach(function (r) {
+    r.addEventListener('change', function () { if (r.checked) updateMode = r.value; });
+  });
+
+  const radialToggle = document.getElementById('radialToggle');
+  radialToggle.addEventListener('change', function () {
+    radial.classList.toggle('shown', radialToggle.checked);
+  });
+  document.getElementById('radialPlace').addEventListener('click', function () {
+    radial.style.left = lastTouchScreenPos.x + 'px';
+    radial.style.top = lastTouchScreenPos.y + 'px';
+    radial.classList.add('shown');
+    radialToggle.checked = true;
+  });
+  (function makeRadialDraggable() {
+    let drag = null;
+    radial.addEventListener('mousedown', function (e) { drag = { x: e.clientX, y: e.clientY, l: parseFloat(radial.style.left) || innerWidth / 2, t: parseFloat(radial.style.top) || innerHeight / 2 }; e.stopPropagation(); });
+    addEventListener('mousemove', function (e) {
+      if (!drag) return;
+      radial.style.left = (drag.l + (e.clientX - drag.x)) + 'px';
+      radial.style.top = (drag.t + (e.clientY - drag.y)) + 'px';
+    });
+    addEventListener('mouseup', function () { drag = null; });
+  })();
+
+  document.getElementById('resetAll').addEventListener('click', function () {
+    view = { offsetX: WORLD_W / 2 - 400, offsetY: WORLD_H / 2 - 300, width: innerWidth, height: innerHeight, scale: 1 };
+    applyTransform();
+    seedTokens();
+    simTouches.clear();
+    simRow.querySelectorAll('button').forEach(function (b) { b.classList.remove('on'); });
+    radial.classList.remove('shown');
+    radialToggle.checked = false;
+  });
+
+  document.getElementById('collapseBtn').addEventListener('click', function () {
+    const panel = document.getElementById('panel');
+    const collapsed = panel.classList.toggle('collapsed');
+    Array.from(panel.children).forEach(function (c) { if (c.id !== 'collapseBtn' && c.tagName !== 'H1') c.style.display = collapsed ? 'none' : ''; });
+    document.getElementById('collapseBtn').textContent = collapsed ? '▼' : '▲';
+  });
+
+  // ---- variant switcher ----
+  const VARIANTS = [
+    { key: 'A', name: 'Corner badges', el: 'variantA' },
+    { key: 'B', name: 'Shared edge strip', el: 'variantB' },
+    { key: 'C', name: 'Point-of-action anchored', el: 'variantC' },
+  ];
+  function variantIndexFromUrl() {
+    try {
+      const v = new URLSearchParams(location.search).get('variant');
+      const i = VARIANTS.findIndex(function (x) { return x.key === v; });
+      return i >= 0 ? i : 0;
+    } catch (e) { return 0; }
+  }
+  let variantIndex = variantIndexFromUrl();
+  function setVariant(i) {
+    variantIndex = (i + VARIANTS.length) % VARIANTS.length;
+    VARIANTS.forEach(function (v, idx) { document.getElementById(v.el).style.display = idx === variantIndex ? '' : 'none'; });
+    document.getElementById('variantLabel').textContent = VARIANTS[variantIndex].key + ' — ' + VARIANTS[variantIndex].name;
+    try {
+      const params = new URLSearchParams(location.search);
+      params.set('variant', VARIANTS[variantIndex].key);
+      history.replaceState(null, '', '?' + params.toString());
+    } catch (e) { /* file:// history API may be restricted — non-fatal */ }
+  }
+  document.getElementById('prevBtn').addEventListener('click', function () { setVariant(variantIndex - 1); });
+  document.getElementById('nextBtn').addEventListener('click', function () { setVariant(variantIndex + 1); });
+  addEventListener('keydown', function (e) {
+    const tag = (document.activeElement && document.activeElement.tagName) || '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    if (e.key === 'ArrowLeft') setVariant(variantIndex - 1);
+    if (e.key === 'ArrowRight') setVariant(variantIndex + 1);
+  });
+
+  // ---- render loop ----
+  let cachedViewportCount = 0;
+  function recomputeViewportCount() {
+    cachedViewportCount = tokensInViewport(tokens, view).length;
+  }
+  let wasPanning = false;
+
+  function tick() {
+    const touches = allTouchPoints();
+    const liveCount = touches.length;
+    const threshold = (parseInt(maxOverride.value, 10) || 0) - 2;
+
+    if (updateMode === 'live') {
+      recomputeViewportCount();
+    } else {
+      // "on pan/zoom end": only refresh the count on the falling edge of panActive
+      if (wasPanning && !panActive) recomputeViewportCount();
+    }
+    wasPanning = panActive;
+
+    const tokenProminent = isProminent(cachedViewportCount, threshold);
+    const touchProminent = isProminent(liveCount, threshold);
+
+    // Variant A
+    document.getElementById('tokenCountA').textContent = String(cachedViewportCount);
+    document.getElementById('touchCountA').textContent = String(liveCount);
+    document.getElementById('tokenBadgeA').className = 'indicator pill ' + (tokenProminent ? 'prominent' : 'quiet');
+    document.getElementById('touchBadgeA').className = 'indicator pill ' + (touchProminent ? 'prominent' : 'quiet');
+
+    // Variant B
+    document.getElementById('tokenCountB').textContent = String(cachedViewportCount);
+    document.getElementById('touchCountB').textContent = String(liveCount);
+    document.getElementById('tokenHalfB').className = 'half' + (tokenProminent ? ' prominent' : '');
+    document.getElementById('touchHalfB').className = 'half' + (touchProminent ? ' prominent' : '');
+    document.getElementById('stripB').className = 'indicator' + ((tokenProminent || touchProminent) ? ' tall' : '');
+
+    // Variant C
+    const ring = document.getElementById('ringC');
+    const chip = document.getElementById('chipC');
+    const centroid = touchCentroid(touches);
+    if (centroid && liveCount > 0) {
+      const r = Math.max(50, touchBoundingRadius(touches, centroid) + 40);
+      ring.style.display = 'flex';
+      ring.style.width = (r * 2) + 'px';
+      ring.style.height = (r * 2) + 'px';
+      ring.style.left = (centroid.x - r) + 'px';
+      ring.style.top = (centroid.y - r) + 'px';
+      ring.textContent = String(liveCount);
+      ring.className = 'indicator' + (touchProminent ? ' prominent' : '');
+    } else {
+      ring.style.display = 'none';
+    }
+    document.getElementById('tokenCountC').textContent = String(cachedViewportCount);
+    chip.className = 'indicator' + (panActive ? ' active' : '') + (tokenProminent ? ' prominent' : '');
+
+    requestAnimationFrame(tick);
+  }
+
+  applyTransform();
+  seedTokens();
+  setVariant(variantIndex);
+  recomputeViewportCount();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
