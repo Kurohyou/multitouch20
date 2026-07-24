@@ -159,13 +159,13 @@ canvas.addEventListener('mouseup', (e) => {
   const rect = canvas.getBoundingClientRect()
   const p = { x: e.clientX - rect.left, y: e.clientY - rect.top }
   const r = recognizer.end(p)
-  updatePanel(r)
   if (r.phase === 'arc-detected') {
     resultMarker = { x: p.x, y: p.y, orientationDeg: r.result.orientationDeg }
     log(`ARC-DETECTED — sweep ${r.result.sweepDeg}deg, menu oriented at ${Math.round(r.result.orientationDeg)}deg`)
   } else {
     log(`rejected — ${r.rejectReason}`)
   }
+  updatePanel(r) // set resultMarker BEFORE this — updatePanel draws the current frame
 })
 
 // --- real multi-touch handling ---------------------------------------------
@@ -255,13 +255,13 @@ function endTouch(t, cancelled) {
     const rect = canvas.getBoundingClientRect()
     const p = touchPoint(rect, t)
     const r = cancelled ? recognizer.cancel('touch-cancelled') : recognizer.end(p)
-    updatePanel(r)
     if (r.phase === 'arc-detected') {
       resultMarker = { x: p.x, y: p.y, orientationDeg: r.result.orientationDeg }
       log(`ARC-DETECTED — sweep ${r.result.sweepDeg}deg, menu oriented at ${Math.round(r.result.orientationDeg)}deg`)
     } else {
       log(`rejected — ${r.rejectReason}`)
     }
+    updatePanel(r) // set resultMarker BEFORE this — updatePanel draws the current frame
     secondTouchId = null
   } else if (t.identifier === anchorTouchId) {
     if (secondTouchId !== null && liveResult.phase === 'tracking') {
@@ -310,13 +310,13 @@ async function replay(points, { anchorPath = null } = {}) {
   }
   await sleep(18)
   const r = recognizer.end(points[points.length - 1])
-  updatePanel(r)
   if (r.phase === 'arc-detected') {
     resultMarker = { x: points[points.length - 1].x, y: points[points.length - 1].y, orientationDeg: r.result.orientationDeg }
     log(`ARC-DETECTED — sweep ${r.result.sweepDeg}deg, menu oriented at ${Math.round(r.result.orientationDeg)}deg`)
   } else {
     log(`rejected — ${r.rejectReason}`)
   }
+  updatePanel(r) // set resultMarker BEFORE this — updatePanel draws the current frame
   playing = false
 }
 

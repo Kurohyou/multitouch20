@@ -7,14 +7,16 @@
 class HalfCircleGestureRecognizer {
   constructor({
     anchor,                     // {x, y} — caller mutates this if the anchor (bound token) is being dragged concurrently
-    sweepThresholdDeg = 140,    // cumulative signed sweep required to count as "a half circle"
+    sweepThresholdDeg = 90,     // cumulative signed sweep required to count as "a half circle" — lowered from 140
+                                // after live testing showed real one-handed sweeps rarely clear 140 (see README).
     minRadiusPx = 28,           // ignore angle while the second touch is this close to the anchor (no reliable bearing).
                                 // Placeholder value only — where a *deliberate* tight sweep (finger brushing right
                                 // against the token) shades into "too close to have a reliable bearing" depends on
                                 // real touch hardware (contact-patch size, minimum distinguishable separation between
                                 // two simultaneous touch points) and hand ergonomics. Not decidable from mouse/synthetic
                                 // input; needs on-device testing with real fingers (see follow-up task ticket).
-    reversalToleranceDeg = 18,  // small direction flips within this tolerance don't reset the sweep (finger tremor)
+    reversalToleranceDeg = 30,  // small direction flips within this tolerance don't reset the sweep (finger tremor) —
+                                // widened from 18 after live testing showed natural sweeps wobble more than that
     minSamples = 6,             // guards against a single fast flick registering as a deliberate sweep
   } = {}) {
     this.anchor = anchor
