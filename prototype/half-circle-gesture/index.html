@@ -44,6 +44,7 @@
   <button id="p-radial">Replay: radial pull (pinch-like)</button>
   <button id="p-wobble">Replay: nervous wobble</button>
   <button id="p-anchor-move">Replay: anchor drags mid-gesture</button>
+  <button id="p-tight">Replay: tight sweep hugging token</button>
   <button id="p-reset">Reset anchor to center</button>
 
   <div id="log"></div>
@@ -253,6 +254,12 @@ document.getElementById('p-anchor-move').onclick = () => {
     gesturePts.push({ x: movingAnchor.x + Math.cos(a) * 90, y: movingAnchor.y + Math.sin(a) * 90 })
   }
   replay(gesturePts, { anchorPath: anchorPts })
+}
+
+document.getElementById('p-tight').onclick = () => {
+  // finger stays right at the token's edge (barely off the anchor) while sweeping
+  // the same ~160deg arc as the clean case, just much closer in
+  replay(arcPoints(-90, 160, 16, 30, 1))
 }
 
 document.getElementById('p-reset').onclick = () => {
