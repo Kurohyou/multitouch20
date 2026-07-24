@@ -1,0 +1,296 @@
+<!-- PROTOTYPE — throwaway harness for ticket #8 on the Multitouch20 spec map. See README.md. -->
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>PROTOTYPE: resting-mini vs. pan/zoom classifier</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #1b1e24; color: #ddd; margin: 0; display: flex; }
+  #stage { position: relative; width: 560px; height: 440px; background: #10131a; touch-action: none; overflow: hidden; }
+  #grid { position: absolute; inset: -200px; background-image: linear-gradient(#2a2e37 1px, transparent 1px), linear-gradient(90deg, #2a2e37 1px, transparent 1px); background-size: 40px 40px; transform-origin: 280px 220px; }
+  #panel { width: 360px; padding: 16px; box-sizing: border-box; }
+  #panel h1 { font-size: 15px; margin: 0 0 4px; color: #fff; }
+  #panel .tag { color: #f66; font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
+  #panel p { font-size: 12px; color: #999; }
+  label { display: block; font-size: 12px; margin: 8px 0 2px; color: #9cf; }
+  input[type=number] { width: 80px; background: #2a2e37; color: #ddd; border: 1px solid #3a3f4b; border-radius: 3px; padding: 3px 6px; }
+  button { display: block; width: 100%; margin: 6px 0; padding: 8px; background: #2a2e37; color: #ddd; border: 1px solid #3a3f4b; border-radius: 4px; cursor: pointer; font-size: 12px; text-align: left; }
+  button:hover { background: #343945; }
+  #gestureReadout { font-size: 13px; margin: 10px 0; padding: 8px; border-radius: 4px; background: #2a2e37; }
+  #gestureReadout.pan { color: #57e389; }
+  #gestureReadout.zoom { color: #4ac6ff; }
+  #contactsList { font-size: 11px; color: #ccc; white-space: pre-wrap; margin: 8px 0; }
+  #log { font-size: 11px; color: #888; margin-top: 10px; white-space: pre-wrap; max-height: 160px; overflow-y: auto; }
+
+  .token { position: absolute; width: 64px; height: 64px; margin-left: -32px; margin-top: -32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; color: #10131a; font-weight: bold; user-select: none; background: #3a3f4b; color: #ddd; border: 2px dashed #565c6b; }
+
+  .contact { position: absolute; width: 26px; height: 26px; margin-left: -13px; margin-top: -13px; border-radius: 50%; pointer-events: none; display: flex; align-items: center; justify-content: center; font-size: 9px; color: #10131a; font-weight: bold; }
+  .contact.settling { background: #f0b429cc; animation: pulse 0.6s infinite; }
+  .contact.resting { background: #57e389; }
+  .contact.finger { background: #4ac6ff; }
+  @keyframes pulse { 0%,100% { opacity: 1 } 50% { opacity: .5 } }
+</style>
+</head>
+<body>
+<div id="stage"><div id="grid"></div></div>
+<div id="panel">
+  <div class="tag">prototype — throwaway</div>
+  <h1>Resting-mini vs. pan/zoom classifier</h1>
+  <p>
+    A touch that lands on a token <b>settles</b> (amber, pulsing) for a short
+    window. Hold it still and it turns <b>green</b> (resting — bound to the
+    token, never a gesture participant, no matter what else is touching the
+    board). Move it before the window elapses and it turns <b>blue</b>
+    (finger) instead &mdash; it was never really resting.
+  </p>
+  <p>
+    Pan/zoom only ever looks at the current set of <b>blue</b> contacts. Two
+    of them moving together pans the grid; two moving apart/together zooms
+    it. Any number of green (resting) contacts on screen at the same time
+    should never trigger either &mdash; that's the conflict this ticket
+    resolves.
+  </p>
+  <p><b>Real touchscreen:</b> rest fingers on the tokens, then do a genuine
+  two-finger pinch/pan elsewhere on the board with other fingers. <b>No
+  touchscreen?</b> Use the simulate buttons below &mdash; a mouse can only
+  drive one contact at a time.</p>
+
+  <label>settle window (ms)</label>
+  <input type="number" id="cfg-settle" value="200" step="50" min="0">
+  <label>jitter radius (px)</label>
+  <input type="number" id="cfg-jitter" value="6" step="1" min="0">
+
+  <div id="gestureReadout">no gesture</div>
+  <div id="contactsList"></div>
+
+  <button id="sim-two-resting">Simulate: two minis rest on both tokens</button>
+  <button id="sim-pinch-open">Simulate: two-finger pinch on open canvas</button>
+  <button id="sim-pinch-over-token">Simulate: pinch where one finger starts on a token</button>
+  <button id="sim-rest-plus-pan">Simulate: one resting mini + a separate two-finger pan</button>
+  <button id="reset">Reset</button>
+
+  <div id="log"></div>
+</div>
+
+<script src="classifier.js"></script>
+<script>
+const stage = document.getElementById('stage')
+const grid = document.getElementById('grid')
+const gestureEl = document.getElementById('gestureReadout')
+const contactsEl = document.getElementById('contactsList')
+const logEl = document.getElementById('log')
+
+function clockNow() { return performance.now() }
+function log(msg) { logEl.textContent = msg + '\n' + logEl.textContent }
+
+let classifier = MiniVsZoomClassifier.initialState()
+let view = { panX: 0, panY: 0, zoom: 1 }
+let lastPositions = {} // contactId -> {x,y}, previous frame's position for the active fingers
+
+function cfg() {
+  return {
+    settleWindowMs: Number(document.getElementById('cfg-settle').value) || 200,
+    jitterPx: Number(document.getElementById('cfg-jitter').value) || 6,
+  }
+}
+document.getElementById('cfg-settle').addEventListener('change', () => dispatch({ type: 'SET_TUNING', ...cfg() }))
+document.getElementById('cfg-jitter').addEventListener('change', () => dispatch({ type: 'SET_TUNING', ...cfg() }))
+
+function sign(n) { return n < 0 ? -1 : n > 0 ? 1 : 0 }
+
+// Mirrors src/main.js's existing per-frame pan/zoom math exactly, just fed
+// only the two contacts the classifier has decided are genuine fingers.
+function applyGestureMotion() {
+  if (!classifier.gesture) return
+  const [idA, idB] = classifier.gesture.contactIds
+  const a = classifier.contacts[idA]
+  const b = classifier.contacts[idB]
+  if (!a || !b || !lastPositions[idA] || !lastPositions[idB]) return
+
+  if (classifier.gesture.kind === 'zoom') {
+    const lastDist = Math.hypot(lastPositions[idA].x - lastPositions[idB].x, lastPositions[idA].y - lastPositions[idB].y)
+    const newDist = Math.hypot(a.x - b.x, a.y - b.y)
+    if (lastDist > 0) view.zoom *= (newDist / lastDist)
+  } else {
+    const dxA = a.x - lastPositions[idA].x
+    const dxB = b.x - lastPositions[idB].x
+    const dyA = a.y - lastPositions[idA].y
+    const dyB = b.y - lastPositions[idB].y
+    view.panX += (dxA + dxB) / 2
+    view.panY += (dyA + dyB) / 2
+  }
+}
+
+function dispatch(action) {
+  const before = classifier
+  classifier = MiniVsZoomClassifier.reduce(classifier, action)
+  if (action.type === 'TOUCH_MOVE') applyGestureMotion()
+  for (const id of Object.keys(classifier.contacts)) {
+    lastPositions[id] = { x: classifier.contacts[id].x, y: classifier.contacts[id].y }
+  }
+  if (classifier.log !== before.log) log(classifier.log[classifier.log.length - 1])
+  render()
+}
+
+// --- rendering ---------------------------------------------------------
+
+const tokenEls = {}
+const contactEls = {}
+
+function render() {
+  for (const token of Object.values(classifier.tokens)) {
+    let el = tokenEls[token.id]
+    if (!el) {
+      el = document.createElement('div')
+      el.className = 'token'
+      el.textContent = token.id
+      stage.appendChild(el)
+      tokenEls[token.id] = el
+    }
+    el.style.left = token.x + 'px'
+    el.style.top = token.y + 'px'
+  }
+
+  for (const id of Object.keys(contactEls)) {
+    if (!classifier.contacts[id]) { contactEls[id].remove(); delete contactEls[id] }
+  }
+  for (const contact of Object.values(classifier.contacts)) {
+    let el = contactEls[contact.id]
+    if (!el) {
+      el = document.createElement('div')
+      stage.appendChild(el)
+      contactEls[contact.id] = el
+    }
+    el.className = 'contact ' + contact.classification
+    el.style.left = contact.x + 'px'
+    el.style.top = contact.y + 'px'
+    el.textContent = String(contact.id).slice(0, 3)
+  }
+
+  grid.style.transform = `translate(${view.panX}px, ${view.panY}px) scale(${view.zoom})`
+
+  if (classifier.gesture) {
+    gestureEl.className = classifier.gesture.kind
+    gestureEl.textContent = `gesture: ${classifier.gesture.kind} (${classifier.gesture.contactIds.join(', ')}) — zoom=${view.zoom.toFixed(2)} pan=(${Math.round(view.panX)},${Math.round(view.panY)})`
+  } else {
+    gestureEl.className = ''
+    gestureEl.textContent = `no gesture — zoom=${view.zoom.toFixed(2)} pan=(${Math.round(view.panX)},${Math.round(view.panY)})`
+  }
+
+  const rows = Object.values(classifier.contacts).map(c =>
+    `${c.id}: ${c.classification}${c.boundTokenId ? ' -> ' + c.boundTokenId : ''}`)
+  contactsEl.textContent = rows.length ? rows.join('\n') : 'no active contacts'
+}
+
+// --- real touch handling ------------------------------------------------
+
+function stagePoint(t) {
+  const rect = stage.getBoundingClientRect()
+  return { x: t.clientX - rect.left, y: t.clientY - rect.top }
+}
+
+stage.addEventListener('touchstart', (e) => {
+  e.preventDefault()
+  for (const t of e.changedTouches) {
+    const p = stagePoint(t)
+    dispatch({ type: 'TOUCH_START', id: 'rt' + t.identifier, x: p.x, y: p.y })
+  }
+}, { passive: false })
+
+stage.addEventListener('touchmove', (e) => {
+  e.preventDefault()
+  for (const t of e.changedTouches) {
+    const p = stagePoint(t)
+    dispatch({ type: 'TOUCH_MOVE', id: 'rt' + t.identifier, x: p.x, y: p.y })
+  }
+}, { passive: false })
+
+function endRealTouch(e) {
+  e.preventDefault()
+  for (const t of e.changedTouches) {
+    dispatch({ type: 'TOUCH_END', id: 'rt' + t.identifier })
+    delete lastPositions['rt' + t.identifier]
+  }
+}
+stage.addEventListener('touchend', endRealTouch, { passive: false })
+stage.addEventListener('touchcancel', endRealTouch, { passive: false })
+
+// --- scripted simulations (a mouse can only drive one contact at a time,
+// so these dispatch synthetic multi-contact timelines directly) -----------
+
+function lerp(a, b, t) { return a + (b - a) * t }
+
+// Runs several contacts through a scripted path over durationMs, sampling
+// every ~16ms. `paths` is [{ id, from: {x,y}, to: {x,y} }, ...]; a path
+// whose from === to just sits there (a resting mini).
+function runScript(paths, durationMs) {
+  document.getElementById('reset').click()
+  for (const p of paths) dispatch({ type: 'TOUCH_START', id: p.id, x: p.from.x, y: p.from.y })
+  const start = clockNow()
+  const timer = setInterval(() => {
+    const t = Math.min(1, (clockNow() - start) / durationMs)
+    for (const p of paths) {
+      dispatch({ type: 'TOUCH_MOVE', id: p.id, x: lerp(p.from.x, p.to.x, t), y: lerp(p.from.y, p.to.y, t) })
+    }
+    dispatch({ type: 'TICK', deltaMs: 16 })
+    if (t >= 1) {
+      clearInterval(timer)
+      for (const p of paths) dispatch({ type: 'TOUCH_END', id: p.id })
+    }
+  }, 16)
+}
+
+document.getElementById('sim-two-resting').onclick = () => {
+  const a = classifier.tokens.tokenA, b = classifier.tokens.tokenB
+  runScript([
+    { id: 'sim-a', from: { x: a.x, y: a.y }, to: { x: a.x, y: a.y } },
+    { id: 'sim-b', from: { x: b.x, y: b.y }, to: { x: b.x, y: b.y } },
+  ], 900)
+}
+
+document.getElementById('sim-pinch-open').onclick = () => {
+  // Two fingers on open canvas, starting close together and pulling apart —
+  // a genuine pinch-zoom-out, moving from frame one.
+  runScript([
+    { id: 'sim-a', from: { x: 460, y: 200 }, to: { x: 540, y: 120 } },
+    { id: 'sim-b', from: { x: 460, y: 240 }, to: { x: 380, y: 340 } },
+  ], 900)
+}
+
+document.getElementById('sim-pinch-over-token').onclick = () => {
+  // One finger starts exactly on tokenA but is part of a pinch and moves
+  // away immediately, well before the settle window elapses. It should
+  // reclassify to 'finger' and tokenA should never bind.
+  const a = classifier.tokens.tokenA
+  runScript([
+    { id: 'sim-a', from: { x: a.x, y: a.y }, to: { x: a.x + 90, y: a.y - 60 } },
+    { id: 'sim-b', from: { x: a.x + 30, y: a.y + 40 }, to: { x: a.x - 60, y: a.y + 110 } },
+  ], 900)
+}
+
+document.getElementById('sim-rest-plus-pan').onclick = () => {
+  // tokenB gets a genuinely resting mini; two other fingers elsewhere pan
+  // together (same direction). Gesture should read 'pan' on the two free
+  // fingers only — tokenB's contact should stay 'resting' throughout.
+  const b = classifier.tokens.tokenB
+  runScript([
+    { id: 'sim-rest', from: { x: b.x, y: b.y }, to: { x: b.x, y: b.y } },
+    { id: 'sim-pan-a', from: { x: 120, y: 340 }, to: { x: 220, y: 300 } },
+    { id: 'sim-pan-b', from: { x: 200, y: 380 }, to: { x: 300, y: 340 } },
+  ], 900)
+}
+
+document.getElementById('reset').onclick = () => {
+  classifier = MiniVsZoomClassifier.initialState(cfg())
+  view = { panX: 0, panY: 0, zoom: 1 }
+  lastPositions = {}
+  logEl.textContent = ''
+  render()
+}
+
+setInterval(() => dispatch({ type: 'TICK', deltaMs: 60 }), 60)
+
+render()
+</script>
+</body>
+</html>
