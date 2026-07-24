@@ -93,7 +93,18 @@ the two free fingers only, with the resting contact undisturbed throughout.
 
 ## Answer
 
-*Pending live validation on real touch hardware — the classifier and
-harness are built and pass all four scripted scenarios, but this is a HITL
-decision and needs a human to confirm it on an actual multi-touch panel
-before this ticket closes.*
+**Confirmed on real touch hardware.** Resting fingers on both tokens
+(standing in for minis) and then performing other gestures — including a
+genuine two-finger pan/pinch — with other fingers while the tokens stayed
+held worked as designed: the resting contacts stayed inert (never bound
+into a gesture pairing) while the other fingers' gesture was read correctly.
+
+Hit-testing + settle-window/jitter (default 200ms / 6px) is the approach:
+option (c) from the original candidates, matching [#2](https://github.com/Kurohyou/multitouch20/issues/2)'s
+research recommendation. Options (a) (drop touch-zoom entirely) and (b) (an
+explicit mode toggle) are not needed.
+
+The specific tuning values (200ms settle window, 6px jitter, exact token
+hit-radius) were not stress-tested beyond this pass and may want revisiting
+once real Roll20 token geometry ([#9](https://github.com/Kurohyou/multitouch20/issues/9)) is in place — flagged as a residual
+detail, not blocking this decision.
