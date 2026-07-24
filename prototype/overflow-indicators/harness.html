@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-<title>Overflow-ceiling indicators — Multitouch20 (#15)</title>
+<title>Overflow-ceiling indicator badge — Multitouch20 (#15)</title>
 <style>
   * { box-sizing: border-box; }
   html, body {
@@ -13,8 +13,8 @@
     -webkit-user-select: none; user-select: none;
   }
 
-  /* ---- board (stand-in for the Roll20 canvas) ---- */
-  #board { position: absolute; inset: 0; overflow: hidden; touch-action: none; cursor: grab; }
+  /* ---- board (stand-in for the Roll20 canvas / #editor-wrapper /#finalcanvas) ---- */
+  #board { position: absolute; top: 0; bottom: 0; left: 0; overflow: hidden; touch-action: none; cursor: grab; }
   #world {
     position: absolute; left: 0; top: 0; width: 0; height: 0;
     transform-origin: 0 0;
@@ -30,6 +30,14 @@
     font-size: 12px; font-weight: 600; color: #0d1117; pointer-events: none;
   }
 
+  /* ---- mock chat/sidebar — approximate width only, selector unconfirmed by #4/#9's research ---- */
+  #sidebarMock {
+    position: fixed; top: 0; right: 0; bottom: 0; width: 300px; z-index: 20;
+    background: #161b22; border-left: 1px solid #30363d;
+    display: flex; align-items: center; justify-content: center; text-align: center;
+    padding: 16px; font-size: 12px; color: #8b949e;
+  }
+
   /* ---- mock radial menu (for overlap checking) ---- */
   #radial {
     position: absolute; width: 180px; height: 180px; margin: -90px 0 0 -90px;
@@ -39,81 +47,42 @@
   }
   #radial.shown { display: flex; }
 
-  /* ---- shared indicator look ---- */
-  .indicator {
-    position: fixed; z-index: 30; pointer-events: none;
-    transition: background 150ms ease, border-color 150ms ease, opacity 200ms ease, transform 150ms ease;
+  /* ---- the badge: one cluster, top-right of the VTT area, clear of the sidebar ---- */
+  #badgeCluster {
+    position: fixed; z-index: 30; display: flex; gap: 8px;
+    top: 14px; /* right: set in JS from the sidebar width */
   }
-  .quiet { opacity: 0.55; }
-  .prominent { animation: pulseWarn 900ms ease-in-out infinite; }
+  .chip {
+    position: relative; width: 46px; height: 46px; border-radius: 12px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 20px; border: 2px solid #484f58; background: rgba(48,54,61,0.85);
+    transition: background 150ms ease, border-color 150ms ease;
+  }
+  .chip .count {
+    position: absolute; bottom: -7px; right: -7px; min-width: 20px; height: 20px;
+    padding: 0 4px; border-radius: 999px; background: #0d1117; border: 1px solid currentColor;
+    color: #fff; font-size: 11px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .chip.band-plenty { border-color: #484f58; background: rgba(48,54,61,0.85); color: #8b949e; }
+  .chip.band-moderate { border-color: #d29922; background: rgba(210,153,34,0.28); color: #e3b341; }
+  .chip.band-running-out { border-color: #f85149; background: rgba(248,81,73,0.32); color: #ff7b72; animation: pulseWarn 900ms ease-in-out infinite; }
   @keyframes pulseWarn {
     0%, 100% { box-shadow: 0 0 0 0 rgba(248,81,73,0.55); }
     50% { box-shadow: 0 0 0 8px rgba(248,81,73,0); }
   }
 
-  /* ---- Variant A: corner badges ---- */
-  #variantA .pill {
-    padding: 8px 14px; border-radius: 999px; font-size: 13px;
-    background: rgba(22,27,34,0.85); border: 1px solid #30363d;
-  }
-  #variantA .pill.prominent { background: rgba(248,81,73,0.25); border-color: #f85149; color: #ffdcd9; }
-  #variantA #tokenBadgeA { position: fixed; top: 14px; left: 14px; }
-  #variantA #touchBadgeA { position: fixed; top: 14px; right: 14px; }
-
-  /* ---- Variant B: shared edge strip ---- */
-  #variantB #stripB {
-    position: fixed; left: 0; right: 0; bottom: 0; display: flex;
-    height: 30px; background: rgba(22,27,34,0.9); border-top: 1px solid #30363d;
-    font-size: 12px; transition: height 150ms ease;
-  }
-  #variantB #stripB.tall { height: 46px; font-size: 14px; }
-  #variantB .half {
-    flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px;
-    border-right: 1px solid #30363d;
-  }
-  #variantB .half:last-child { border-right: none; }
-  #variantB .half.prominent { background: rgba(248,81,73,0.28); color: #ffdcd9; }
-
-  /* ---- Variant C: point-of-action anchored ---- */
-  #ringC {
-    position: fixed; border-radius: 50%; border: 2px solid rgba(88,166,255,0.55);
-    display: flex; align-items: center; justify-content: center;
-    font-size: 13px; font-weight: 700; color: #58a6ff;
-  }
-  #ringC.prominent { border-color: #f85149; border-width: 4px; color: #ffdcd9; }
-  #chipC {
-    position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
-    padding: 6px 14px; border-radius: 999px; font-size: 13px;
-    background: rgba(22,27,34,0.85); border: 1px solid #30363d; opacity: 0.15;
-    transition: opacity 250ms ease, background 150ms ease, border-color 150ms ease;
-  }
-  #chipC.active { opacity: 1; }
-  #chipC.prominent { background: rgba(248,81,73,0.25); border-color: #f85149; color: #ffdcd9; }
-
-  /* ---- variant switcher (per prototype/UI.md convention) ---- */
-  #switcher {
-    position: fixed; bottom: 8px; left: 50%; transform: translateX(-50%);
-    z-index: 60; display: flex; align-items: center; gap: 10px;
-    background: #1f6feb; color: #fff; border-radius: 999px;
-    padding: 8px 6px 8px 14px; font-size: 13px; box-shadow: 0 4px 14px rgba(0,0,0,0.4);
-  }
-  #switcher button {
-    width: 28px; height: 28px; border-radius: 50%; border: none;
-    background: rgba(255,255,255,0.2); color: #fff; font-size: 15px; cursor: pointer;
-  }
-  #switcher button:active { background: rgba(255,255,255,0.4); }
-
   /* ---- control panel ---- */
   #panel {
-    position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
-    z-index: 50; width: min(560px, 92vw); max-height: 44vh; overflow: auto;
+    position: fixed; top: 14px; left: 14px; z-index: 50; width: min(420px, 60vw);
+    max-height: calc(100vh - 28px); overflow: auto;
     background: rgba(13,17,23,0.92); border: 1px solid #30363d; border-radius: 10px;
     padding: 10px 14px; font-size: 12px; line-height: 1.5;
   }
   #panel h1 { font-size: 13px; margin: 0 0 6px; }
   #panel .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
   #panel label { display: flex; align-items: center; gap: 4px; }
-  #panel input[type="number"] { width: 56px; }
+  #panel input[type="number"] { width: 52px; }
   #panel button { font-size: 12px; padding: 4px 8px; }
   #panel .muted { color: #8b949e; }
   #panel #collapseBtn { position: absolute; top: 6px; right: 8px; background: none; border: none; color: #8b949e; cursor: pointer; }
@@ -129,44 +98,28 @@
   <div id="radial">mock radial menu<br><span class="muted">(#radial-menu stand-in)</span></div>
 </div>
 
-<!-- Variant A: static corner badges -->
-<div id="variantA" style="display:none">
-  <div id="tokenBadgeA" class="indicator pill quiet">🧩 Tokens in view <b id="tokenCountA">0</b></div>
-  <div id="touchBadgeA" class="indicator pill quiet">✋ Touches <b id="touchCountA">0</b>/<span id="maxA">–</span></div>
-</div>
+<div id="sidebarMock">chat / sidebar<br><span class="muted">(approx. width only — not a confirmed Roll20 selector; the badge must stay clear of this, not overlap it)</span></div>
 
-<!-- Variant B: single shared edge strip -->
-<div id="variantB" style="display:none">
-  <div id="stripB" class="indicator">
-    <div id="tokenHalfB" class="half">🧩 Tokens in view <b id="tokenCountB">0</b></div>
-    <div id="touchHalfB" class="half">✋ Touches <b id="touchCountB">0</b>/<span id="maxB">–</span></div>
-  </div>
-</div>
-
-<!-- Variant C: point-of-action anchored -->
-<div id="variantC" style="display:none">
-  <div id="ringC" class="indicator" style="display:none"></div>
-  <div id="chipC" class="indicator">🧩 <b id="tokenCountC">0</b> in view</div>
-</div>
-
-<div id="switcher">
-  <button id="prevBtn">&#8592;</button>
-  <span id="variantLabel">A — Corner badges</span>
-  <button id="nextBtn">&#8594;</button>
+<div id="badgeCluster">
+  <div id="chipTokens" class="chip band-plenty" title="Tokens in viewport">🧩<span id="tokenCount" class="count">0</span></div>
+  <div id="chipTouches" class="chip band-plenty" title="Live touch contacts">✋<span id="touchCount" class="count">0</span></div>
 </div>
 
 <div id="panel">
   <button id="collapseBtn">▲</button>
-  <h1>Overflow-ceiling indicators — prototype (#15)</h1>
+  <h1>Overflow-ceiling indicator badge — prototype (#15)</h1>
   <div class="row muted">
     One-finger drag on empty board = pan. Two-finger = pinch-zoom. Real touches drive
     the live-contact-count for real; the numbered buttons below fake extra contacts so
-    the threshold can be reached from a desk without real hardware.
+    the bands can be reached from a desk without real hardware.
   </div>
   <div class="row">
     <span>navigator.maxTouchPoints: <b id="reportedMax">–</b></span>
     <label>ceiling override <input type="number" id="maxOverride" min="1" value="10"></label>
-    <span class="muted">threshold = override − 2</span>
+  </div>
+  <div class="row">
+    <label>moderate at headroom &le; <input type="number" id="warnHeadroom" min="0" value="2"></label>
+    <label>running-out at headroom &le; <input type="number" id="criticalHeadroom" min="0" value="0"></label>
   </div>
   <div class="row">
     <span>tokens: <b id="tokenTotal">0</b></span>
@@ -199,18 +152,27 @@
   const board = document.getElementById('board');
   const world = document.getElementById('world');
   const radial = document.getElementById('radial');
+  const sidebarMock = document.getElementById('sidebarMock');
+  const badgeCluster = document.getElementById('badgeCluster');
 
   const WORLD_W = 3000, WORLD_H = 2000;
 
+  function sidebarWidth() { return sidebarMock.offsetWidth; }
+  function boardWidth() { return innerWidth - sidebarWidth(); }
+  function layoutChrome() {
+    board.style.right = sidebarWidth() + 'px';
+    badgeCluster.style.right = (sidebarWidth() + 14) + 'px';
+    view.width = boardWidth();
+    view.height = innerHeight;
+  }
+
   // ---- view state ----
-  let view = { offsetX: WORLD_W / 2 - 400, offsetY: WORLD_H / 2 - 300, width: innerWidth, height: innerHeight, scale: 1 };
-  let panActive = false;
-  let panFadeTimer = null;
+  let view = { offsetX: WORLD_W / 2 - 400, offsetY: WORLD_H / 2 - 300, width: 0, height: 0, scale: 1 };
 
   function applyTransform() {
     world.style.transform = 'scale(' + view.scale + ') translate(' + (-view.offsetX) + 'px, ' + (-view.offsetY) + 'px)';
   }
-  addEventListener('resize', function () { view.width = innerWidth; view.height = innerHeight; });
+  addEventListener('resize', layoutChrome);
 
   // ---- tokens (world-space) ----
   let tokens = [];
@@ -260,6 +222,8 @@
     return Array.from(realTouches.values()).concat(Array.from(simTouches.values()));
   }
 
+  let panActive = false;
+  let panFadeTimer = null;
   function markPanActive() {
     panActive = true;
     if (panFadeTimer) { clearTimeout(panFadeTimer); panFadeTimer = null; }
@@ -273,7 +237,7 @@
   // one real touch -> pan, two real touches -> pinch-zoom (anchored at viewport center)
   let gestureStartDist = null;
   let gestureStartScale = null;
-  let panStart = null; // {touchX, touchY, offsetX, offsetY} for the primary touch
+  let panStart = null; // {x, y, offsetX, offsetY} for the primary touch
 
   function realTouchArray(e) {
     const out = [];
@@ -342,7 +306,7 @@
   });
   addEventListener('mouseup', function () { mousePan = null; });
 
-  // ---- simulated contacts (desk-testing the threshold without real hardware) ----
+  // ---- simulated contacts (desk-testing the bands without real hardware) ----
   const SIM_SLOTS = 12;
   const simRow = document.getElementById('simRow');
   for (let i = 1; i <= SIM_SLOTS; i++) {
@@ -355,7 +319,7 @@
       } else {
         const angle = (i / SIM_SLOTS) * Math.PI * 2;
         simTouches.set(i, {
-          x: innerWidth / 2 + Math.cos(angle) * 140,
+          x: boardWidth() / 2 + Math.cos(angle) * 140,
           y: innerHeight / 2 + Math.sin(angle) * 140,
         });
         btn.classList.add('on');
@@ -368,17 +332,13 @@
     simRow.querySelectorAll('button').forEach(function (b) { b.classList.remove('on'); });
   });
 
-  // ---- controls: max override, tokens, update mode, radial mock, reset ----
+  // ---- controls: max override, bands, tokens, update mode, radial mock, reset ----
   const reportedMax = (typeof navigator.maxTouchPoints === 'number' && navigator.maxTouchPoints > 0) ? navigator.maxTouchPoints : null;
   document.getElementById('reportedMax').textContent = reportedMax != null ? String(reportedMax) : 'unsupported';
   const maxOverride = document.getElementById('maxOverride');
   maxOverride.value = reportedMax != null ? reportedMax : 10;
-  document.getElementById('maxA').textContent = maxOverride.value;
-  document.getElementById('maxB').textContent = maxOverride.value;
-  maxOverride.addEventListener('input', function () {
-    document.getElementById('maxA').textContent = maxOverride.value;
-    document.getElementById('maxB').textContent = maxOverride.value;
-  });
+  const warnHeadroomInput = document.getElementById('warnHeadroom');
+  const criticalHeadroomInput = document.getElementById('criticalHeadroom');
 
   document.getElementById('addToken').addEventListener('click', function () { addToken(); });
   document.getElementById('removeToken').addEventListener('click', function () { removeToken(); });
@@ -401,7 +361,7 @@
   });
   (function makeRadialDraggable() {
     let drag = null;
-    radial.addEventListener('mousedown', function (e) { drag = { x: e.clientX, y: e.clientY, l: parseFloat(radial.style.left) || innerWidth / 2, t: parseFloat(radial.style.top) || innerHeight / 2 }; e.stopPropagation(); });
+    radial.addEventListener('mousedown', function (e) { drag = { x: e.clientX, y: e.clientY, l: parseFloat(radial.style.left) || boardWidth() / 2, t: parseFloat(radial.style.top) || innerHeight / 2 }; e.stopPropagation(); });
     addEventListener('mousemove', function (e) {
       if (!drag) return;
       radial.style.left = (drag.l + (e.clientX - drag.x)) + 'px';
@@ -411,7 +371,9 @@
   })();
 
   document.getElementById('resetAll').addEventListener('click', function () {
-    view = { offsetX: WORLD_W / 2 - 400, offsetY: WORLD_H / 2 - 300, width: innerWidth, height: innerHeight, scale: 1 };
+    view.offsetX = WORLD_W / 2 - 400;
+    view.offsetY = WORLD_H / 2 - 300;
+    view.scale = 1;
     applyTransform();
     seedTokens();
     simTouches.clear();
@@ -427,39 +389,6 @@
     document.getElementById('collapseBtn').textContent = collapsed ? '▼' : '▲';
   });
 
-  // ---- variant switcher ----
-  const VARIANTS = [
-    { key: 'A', name: 'Corner badges', el: 'variantA' },
-    { key: 'B', name: 'Shared edge strip', el: 'variantB' },
-    { key: 'C', name: 'Point-of-action anchored', el: 'variantC' },
-  ];
-  function variantIndexFromUrl() {
-    try {
-      const v = new URLSearchParams(location.search).get('variant');
-      const i = VARIANTS.findIndex(function (x) { return x.key === v; });
-      return i >= 0 ? i : 0;
-    } catch (e) { return 0; }
-  }
-  let variantIndex = variantIndexFromUrl();
-  function setVariant(i) {
-    variantIndex = (i + VARIANTS.length) % VARIANTS.length;
-    VARIANTS.forEach(function (v, idx) { document.getElementById(v.el).style.display = idx === variantIndex ? '' : 'none'; });
-    document.getElementById('variantLabel').textContent = VARIANTS[variantIndex].key + ' — ' + VARIANTS[variantIndex].name;
-    try {
-      const params = new URLSearchParams(location.search);
-      params.set('variant', VARIANTS[variantIndex].key);
-      history.replaceState(null, '', '?' + params.toString());
-    } catch (e) { /* file:// history API may be restricted — non-fatal */ }
-  }
-  document.getElementById('prevBtn').addEventListener('click', function () { setVariant(variantIndex - 1); });
-  document.getElementById('nextBtn').addEventListener('click', function () { setVariant(variantIndex + 1); });
-  addEventListener('keydown', function (e) {
-    const tag = (document.activeElement && document.activeElement.tagName) || '';
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-    if (e.key === 'ArrowLeft') setVariant(variantIndex - 1);
-    if (e.key === 'ArrowRight') setVariant(variantIndex + 1);
-  });
-
   // ---- render loop ----
   let cachedViewportCount = 0;
   function recomputeViewportCount() {
@@ -470,7 +399,9 @@
   function tick() {
     const touches = allTouchPoints();
     const liveCount = touches.length;
-    const threshold = (parseInt(maxOverride.value, 10) || 0) - 2;
+    const max = parseInt(maxOverride.value, 10) || 0;
+    const warnHeadroom = parseInt(warnHeadroomInput.value, 10) || 0;
+    const criticalHeadroom = parseInt(criticalHeadroomInput.value, 10) || 0;
 
     if (updateMode === 'live') {
       recomputeViewportCount();
@@ -480,47 +411,22 @@
     }
     wasPanning = panActive;
 
-    const tokenProminent = isProminent(cachedViewportCount, threshold);
-    const touchProminent = isProminent(liveCount, threshold);
+    const tokenBand = proximityBand(cachedViewportCount, max, warnHeadroom, criticalHeadroom);
+    const touchBand = proximityBand(liveCount, max, warnHeadroom, criticalHeadroom);
 
-    // Variant A
-    document.getElementById('tokenCountA').textContent = String(cachedViewportCount);
-    document.getElementById('touchCountA').textContent = String(liveCount);
-    document.getElementById('tokenBadgeA').className = 'indicator pill ' + (tokenProminent ? 'prominent' : 'quiet');
-    document.getElementById('touchBadgeA').className = 'indicator pill ' + (touchProminent ? 'prominent' : 'quiet');
-
-    // Variant B
-    document.getElementById('tokenCountB').textContent = String(cachedViewportCount);
-    document.getElementById('touchCountB').textContent = String(liveCount);
-    document.getElementById('tokenHalfB').className = 'half' + (tokenProminent ? ' prominent' : '');
-    document.getElementById('touchHalfB').className = 'half' + (touchProminent ? ' prominent' : '');
-    document.getElementById('stripB').className = 'indicator' + ((tokenProminent || touchProminent) ? ' tall' : '');
-
-    // Variant C
-    const ring = document.getElementById('ringC');
-    const chip = document.getElementById('chipC');
-    const centroid = touchCentroid(touches);
-    if (centroid && liveCount > 0) {
-      const r = Math.max(50, touchBoundingRadius(touches, centroid) + 40);
-      ring.style.display = 'flex';
-      ring.style.width = (r * 2) + 'px';
-      ring.style.height = (r * 2) + 'px';
-      ring.style.left = (centroid.x - r) + 'px';
-      ring.style.top = (centroid.y - r) + 'px';
-      ring.textContent = String(liveCount);
-      ring.className = 'indicator' + (touchProminent ? ' prominent' : '');
-    } else {
-      ring.style.display = 'none';
-    }
-    document.getElementById('tokenCountC').textContent = String(cachedViewportCount);
-    chip.className = 'indicator' + (panActive ? ' active' : '') + (tokenProminent ? ' prominent' : '');
+    const tokenChip = document.getElementById('chipTokens');
+    const touchChip = document.getElementById('chipTouches');
+    document.getElementById('tokenCount').textContent = String(cachedViewportCount);
+    document.getElementById('touchCount').textContent = String(liveCount);
+    tokenChip.className = 'chip band-' + tokenBand;
+    touchChip.className = 'chip band-' + touchBand;
 
     requestAnimationFrame(tick);
   }
 
+  layoutChrome();
   applyTransform();
   seedTokens();
-  setVariant(variantIndex);
   recomputeViewportCount();
   requestAnimationFrame(tick);
 })();
