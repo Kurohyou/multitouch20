@@ -1,0 +1,270 @@
+<!-- PROTOTYPE — throwaway harness for ticket #6 on the Multitouch20 spec map. See README.md. -->
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>PROTOTYPE: half-circle summon gesture</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #1b1e24; color: #ddd; margin: 0; display: flex; }
+  #stage { position: relative; }
+  canvas { background: #10131a; display: block; cursor: crosshair; touch-action: none; }
+  #panel { width: 300px; padding: 16px; box-sizing: border-box; }
+  #panel h1 { font-size: 15px; margin: 0 0 4px; color: #fff; }
+  #panel .tag { color: #f66; font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
+  .row { display: flex; justify-content: space-between; font-size: 13px; padding: 3px 0; border-bottom: 1px solid #2a2e37; }
+  .row b { color: #9cf; }
+  .phase-idle { color: #888; }
+  .phase-tracking { color: #4ac6ff; }
+  .phase-arc-detected { color: #57e389; }
+  .phase-rejected { color: #ff6b6b; }
+  button { display: block; width: 100%; margin: 6px 0; padding: 8px; background: #2a2e37; color: #ddd; border: 1px solid #3a3f4b; border-radius: 4px; cursor: pointer; font-size: 12px; text-align: left; }
+  button:hover { background: #343945; }
+  #log { font-size: 11px; color: #888; margin-top: 12px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="c" width="620" height="520"></canvas>
+</div>
+<div id="panel">
+  <div class="tag">prototype — throwaway</div>
+  <h1>Half-circle summon gesture</h1>
+  <div class="row"><span>phase</span><b id="s-phase" class="phase-idle">idle</b></div>
+  <div class="row"><span>samples</span><b id="s-samples">0</b></div>
+  <div class="row"><span>radius (px)</span><b id="s-radius">0</b></div>
+  <div class="row"><span>sweep (deg)</span><b id="s-sweep">0</b></div>
+  <div class="row"><span>would-open (live)</span><b id="s-would">no</b></div>
+  <div class="row"><span>reject reason</span><b id="s-reject">–</b></div>
+  <div class="row"><span>orientation (deg)</span><b id="s-orientation">–</b></div>
+
+  <p style="font-size:12px;color:#999">Grey dot = anchor (the finger already holding the token). Drag anywhere else with the mouse to play the <i>second</i> touch. Release to finalize.</p>
+
+  <button id="p-clean">Replay: clean half-circle</button>
+  <button id="p-brush">Replay: accidental brush</button>
+  <button id="p-radial">Replay: radial pull (pinch-like)</button>
+  <button id="p-wobble">Replay: nervous wobble</button>
+  <button id="p-anchor-move">Replay: anchor drags mid-gesture</button>
+  <button id="p-reset">Reset anchor to center</button>
+
+  <div id="log"></div>
+</div>
+
+<script src="gestureRecognizer.js"></script>
+<script>
+const canvas = document.getElementById('c')
+const ctx = canvas.getContext('2d')
+const W = canvas.width, H = canvas.height
+
+let anchor = { x: W / 2, y: H / 2 }
+let recognizer = new HalfCircleGestureRecognizer({ anchor })
+let path = []
+let liveResult = recognizer.snapshot()
+let resultMarker = null // {x, y, orientationDeg} while an arc-detected result is still shown
+let playing = false
+
+function angleOnCircle(centerAngleDeg, spreadDeg) {
+  return (centerAngleDeg * Math.PI) / 180
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H)
+
+  // anchor (the bound token's touch point)
+  ctx.beginPath()
+  ctx.arc(anchor.x, anchor.y, 22, 0, Math.PI * 2)
+  ctx.fillStyle = '#4a4f5c'
+  ctx.fill()
+  ctx.strokeStyle = '#7a8090'
+  ctx.stroke()
+
+  // min-radius ring (angle is unreliable inside this)
+  ctx.beginPath()
+  ctx.arc(anchor.x, anchor.y, recognizer.minRadiusPx, 0, Math.PI * 2)
+  ctx.strokeStyle = 'rgba(255,255,255,0.08)'
+  ctx.stroke()
+
+  // traced path of the second touch
+  if (path.length > 1) {
+    ctx.beginPath()
+    ctx.moveTo(path[0].x, path[0].y)
+    for (const p of path.slice(1)) ctx.lineTo(p.x, p.y)
+    const colorByPhase = { idle: '#666', tracking: '#4ac6ff', 'arc-detected': '#57e389', rejected: '#ff6b6b' }
+    ctx.strokeStyle = colorByPhase[liveResult.phase] || '#666'
+    ctx.lineWidth = 2
+    ctx.stroke()
+  }
+
+  // oriented quick-action menu placeholder, drawn at the release point
+  if (resultMarker) {
+    const { x, y, orientationDeg } = resultMarker
+    const rad = (orientationDeg * Math.PI) / 180
+    ctx.save()
+    ctx.translate(x, y)
+    ctx.rotate(rad)
+    const buttons = 5
+    const fanSpread = (100 * Math.PI) / 180
+    for (let i = 0; i < buttons; i++) {
+      const a = -fanSpread / 2 + (fanSpread * i) / (buttons - 1)
+      const bx = Math.cos(a) * 40
+      const by = Math.sin(a) * 40
+      ctx.beginPath()
+      ctx.arc(bx, by, 12, 0, Math.PI * 2)
+      ctx.fillStyle = '#57e389'
+      ctx.fill()
+    }
+    ctx.restore()
+  }
+}
+
+function updatePanel(r) {
+  liveResult = r
+  document.getElementById('s-phase').textContent = r.phase
+  document.getElementById('s-phase').className = 'phase-' + r.phase
+  document.getElementById('s-samples').textContent = r.samples
+  document.getElementById('s-radius').textContent = r.radius
+  document.getElementById('s-sweep').textContent = r.sweepDeg
+  document.getElementById('s-would').textContent = r.wouldOpen ? 'YES' : 'no'
+  document.getElementById('s-reject').textContent = r.rejectReason || '–'
+  document.getElementById('s-orientation').textContent = r.result ? Math.round(r.result.orientationDeg) : '–'
+  draw()
+}
+
+function log(msg) {
+  const el = document.getElementById('log')
+  el.textContent = msg + '\n' + el.textContent
+}
+
+canvas.addEventListener('mousedown', (e) => {
+  if (playing) return
+  const rect = canvas.getBoundingClientRect()
+  const p = { x: e.clientX - rect.left, y: e.clientY - rect.top }
+  if (Math.hypot(p.x - anchor.x, p.y - anchor.y) < 24) return // don't start on top of the anchor itself
+  path = [p]
+  resultMarker = null
+  updatePanel(recognizer.start(p))
+})
+canvas.addEventListener('mousemove', (e) => {
+  if (playing || liveResult.phase !== 'tracking') return
+  const rect = canvas.getBoundingClientRect()
+  const p = { x: e.clientX - rect.left, y: e.clientY - rect.top }
+  path.push(p)
+  updatePanel(recognizer.move(p))
+})
+canvas.addEventListener('mouseup', (e) => {
+  if (playing || liveResult.phase !== 'tracking') return
+  const rect = canvas.getBoundingClientRect()
+  const p = { x: e.clientX - rect.left, y: e.clientY - rect.top }
+  const r = recognizer.end(p)
+  updatePanel(r)
+  if (r.phase === 'arc-detected') {
+    resultMarker = { x: p.x, y: p.y, orientationDeg: r.result.orientationDeg }
+    log(`ARC-DETECTED — sweep ${r.result.sweepDeg}deg, menu oriented at ${Math.round(r.result.orientationDeg)}deg`)
+  } else {
+    log(`rejected — ${r.rejectReason}`)
+  }
+})
+
+// --- canned replays -------------------------------------------------------
+
+function sleep(ms) { return new Promise((res) => setTimeout(res, ms)) }
+
+async function replay(points, { anchorPath = null } = {}) {
+  playing = true
+  path = []
+  resultMarker = null
+  recognizer = new HalfCircleGestureRecognizer({ anchor })
+  updatePanel(recognizer.start(points[0]))
+  path.push(points[0])
+  for (let i = 1; i < points.length; i++) {
+    await sleep(18)
+    if (anchorPath) {
+      anchor.x = anchorPath[i].x
+      anchor.y = anchorPath[i].y
+    }
+    path.push(points[i])
+    updatePanel(recognizer.move(points[i]))
+  }
+  await sleep(18)
+  const r = recognizer.end(points[points.length - 1])
+  updatePanel(r)
+  if (r.phase === 'arc-detected') {
+    resultMarker = { x: points[points.length - 1].x, y: points[points.length - 1].y, orientationDeg: r.result.orientationDeg }
+    log(`ARC-DETECTED — sweep ${r.result.sweepDeg}deg, menu oriented at ${Math.round(r.result.orientationDeg)}deg`)
+  } else {
+    log(`rejected — ${r.rejectReason}`)
+  }
+  playing = false
+}
+
+function arcPoints(centerAngleDeg, spanDeg, radius, steps, jitter = 0) {
+  const pts = []
+  for (let i = 0; i <= steps; i++) {
+    const a = ((centerAngleDeg - spanDeg / 2 + (spanDeg * i) / steps) * Math.PI) / 180
+    const jx = (Math.random() - 0.5) * jitter
+    const jy = (Math.random() - 0.5) * jitter
+    pts.push({ x: anchor.x + Math.cos(a) * radius + jx, y: anchor.y + Math.sin(a) * radius + jy })
+  }
+  return pts
+}
+
+document.getElementById('p-clean').onclick = () => replay(arcPoints(-90, 160, 90, 24, 3))
+
+document.getElementById('p-brush').onclick = () => {
+  // stays inside minRadiusPx the whole time, then lifts — a stray finger graze
+  const pts = []
+  for (let i = 0; i <= 8; i++) {
+    pts.push({ x: anchor.x + 10 + Math.random() * 6, y: anchor.y - 6 + Math.random() * 6 })
+  }
+  replay(pts)
+}
+
+document.getElementById('p-radial').onclick = () => {
+  // straight line directly away from the anchor, like one finger of a two-finger pinch
+  const pts = []
+  for (let i = 0; i <= 20; i++) {
+    const d = 30 + i * 6
+    pts.push({ x: anchor.x + d, y: anchor.y + d * 0.05 })
+  }
+  replay(pts)
+}
+
+document.getElementById('p-wobble').onclick = () => {
+  // indecisive back-and-forth within +-35deg, never committing to a full sweep
+  const pts = []
+  for (let i = 0; i <= 40; i++) {
+    const a = ((Math.sin(i / 3) * 35) * Math.PI) / 180
+    pts.push({ x: anchor.x + Math.cos(a) * 70, y: anchor.y + Math.sin(a) * 70 })
+  }
+  replay(pts)
+}
+
+document.getElementById('p-anchor-move').onclick = () => {
+  // the token (anchor) itself is being dragged across the screen while the
+  // second touch sweeps a clean half-circle around it the whole time
+  const steps = 24
+  const gesturePts = []
+  const anchorPts = []
+  const startAnchor = { x: anchor.x, y: anchor.y }
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps
+    const a = ((-90 + 160 * t) * Math.PI) / 180
+    const movingAnchor = { x: startAnchor.x + t * 120, y: startAnchor.y - t * 60 }
+    anchorPts.push(movingAnchor)
+    gesturePts.push({ x: movingAnchor.x + Math.cos(a) * 90, y: movingAnchor.y + Math.sin(a) * 90 })
+  }
+  replay(gesturePts, { anchorPath: anchorPts })
+}
+
+document.getElementById('p-reset').onclick = () => {
+  anchor.x = W / 2
+  anchor.y = H / 2
+  path = []
+  resultMarker = null
+  recognizer = new HalfCircleGestureRecognizer({ anchor })
+  updatePanel(recognizer.snapshot())
+}
+
+updatePanel(recognizer.snapshot())
+</script>
+</body>
+</html>
