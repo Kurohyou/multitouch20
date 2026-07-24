@@ -1,0 +1,328 @@
+<!-- PROTOTYPE — throwaway harness for ticket #7 on the Multitouch20 spec map. See README.md. -->
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>PROTOTYPE: touch-lost recovery flow</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #1b1e24; color: #ddd; margin: 0; display: flex; }
+  #stage { position: relative; width: 520px; height: 420px; background: #10131a; touch-action: none; overflow: hidden; }
+  #panel { width: 340px; padding: 16px; box-sizing: border-box; }
+  #panel h1 { font-size: 15px; margin: 0 0 4px; color: #fff; }
+  #panel .tag { color: #f66; font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
+  #panel p { font-size: 12px; color: #999; }
+  label { display: block; font-size: 12px; margin: 8px 0 2px; color: #9cf; }
+  input[type=number] { width: 80px; background: #2a2e37; color: #ddd; border: 1px solid #3a3f4b; border-radius: 3px; padding: 3px 6px; }
+  button { display: block; width: 100%; margin: 6px 0; padding: 8px; background: #2a2e37; color: #ddd; border: 1px solid #3a3f4b; border-radius: 4px; cursor: pointer; font-size: 12px; text-align: left; }
+  button:hover { background: #343945; }
+  #diag { font-size: 11px; color: #7a8090; white-space: pre-wrap; margin: 10px 0; max-height: 140px; overflow-y: auto; }
+  #log { font-size: 11px; color: #888; margin-top: 10px; white-space: pre-wrap; }
+
+  .token { position: absolute; width: 64px; height: 64px; margin-left: -32px; margin-top: -32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; color: #10131a; font-weight: bold; user-select: none; }
+  .token.unbound { background: #3a3f4b; color: #ddd; border: 2px dashed #565c6b; }
+  .token.bound { background: #4ac6ff; }
+  .token.grace { background: #f0b429; border: 3px dashed #fff5; animation: pulse 1s infinite; }
+  .token.menu-phase, .token.awaiting-reassign { background: #888; }
+  @keyframes pulse { 0%,100% { opacity: 1 } 50% { opacity: .55 } }
+
+  .grace-ring { position: absolute; width: 0; height: 0; border-radius: 50%; border: 2px solid #f0b429aa; pointer-events: none; }
+
+  .recovery-menu { position: absolute; background: #23262e; border: 1px solid #444a58; border-radius: 6px; padding: 6px; display: flex; gap: 6px; transform: translate(-50%, -140%); }
+  .recovery-menu button { width: auto; margin: 0; white-space: nowrap; }
+  .recovery-menu .delete { color: #ff6b6b; }
+  .recovery-menu .reassign { color: #57e389; }
+  .awaiting-label { position: absolute; transform: translate(-50%, -140%); background: #23262e; border: 1px solid #444a58; border-radius: 6px; padding: 4px 8px; font-size: 11px; color: #57e389; white-space: nowrap; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="panel">
+  <div class="tag">prototype — throwaway</div>
+  <h1>Touch-lost recovery flow</h1>
+  <p>
+    Touch a token to bind it (drags with it). Lift that finger normally
+    (<b>touchend</b>) and it's a deliberate release — token stays put, no
+    recovery. A <b>touchcancel</b> on a bound token starts the grace period;
+    watch the pulsing ring. Reappear nearby before it elapses and the token
+    heals silently — no menu. Let it elapse and the recovery menu appears:
+    <b>Reassign</b> (tap anywhere to move the token there) or <b>Delete</b>.
+  </p>
+  <p>Real <code>touchcancel</code> is browser/hardware-triggered and hard to
+  force by hand — use the simulate buttons per token if your device won't
+  fire it on demand. The diagnostics log below shows the raw event type for
+  every touch, so you can see empirically what firing a mini's contact loss
+  actually produces on your hardware.</p>
+
+  <label>grace period (ms)</label>
+  <input type="number" id="cfg-grace" value="500" step="50" min="0">
+  <label>heal radius (px)</label>
+  <input type="number" id="cfg-radius" value="60" step="10" min="0">
+
+  <button id="sim-a-brief">Simulate tokenA: brief bump (heals)</button>
+  <button id="sim-a-lost">Simulate tokenA: real pickup (menu)</button>
+  <button id="sim-b-brief">Simulate tokenB: brief bump (heals)</button>
+  <button id="sim-b-lost">Simulate tokenB: real pickup (menu)</button>
+  <button id="reset">Reset</button>
+
+  <div id="diag"></div>
+  <div id="log"></div>
+</div>
+
+<script src="recoveryFlow.js"></script>
+<script>
+const stage = document.getElementById('stage')
+const diagEl = document.getElementById('diag')
+const logEl = document.getElementById('log')
+
+function cfg() {
+  return {
+    graceMs: Number(document.getElementById('cfg-grace').value) || 500,
+    healRadiusPx: Number(document.getElementById('cfg-radius').value) || 60,
+  }
+}
+
+function clockNow() { return performance.now() }
+
+function log(msg) {
+  logEl.textContent = msg + '\n' + logEl.textContent
+}
+
+let recovery = RecoveryFlow.initialState()
+let tokens = {
+  tokenA: { id: 'tokenA', x: 160, y: 150, boundTouchId: null },
+  tokenB: { id: 'tokenB', x: 340, y: 260, boundTouchId: null },
+}
+let touchDiag = new Map() // touchId -> last event type
+
+function tokenPhase(tokenId) {
+  const record = recovery.records[tokenId]
+  return record ? record.phase : null
+}
+
+function bindTouchToToken(touchId, tokenId) {
+  tokens[tokenId] = { ...tokens[tokenId], boundTouchId: touchId }
+  log(`touch ${touchId} bound to ${tokenId}`)
+}
+
+function unbindToken(tokenId) {
+  tokens[tokenId] = { ...tokens[tokenId], boundTouchId: null }
+}
+
+function moveToken(tokenId, x, y) {
+  tokens[tokenId] = { ...tokens[tokenId], x, y }
+}
+
+function findUnboundTokenNear(point, radius = 40) {
+  return Object.values(tokens).find(t => {
+    if (t.boundTouchId != null || tokenPhase(t.id)) return null
+    return Math.hypot(t.x - point.x, t.y - point.y) <= radius
+  }) || null
+}
+
+function findTokenByTouch(touchId) {
+  return Object.values(tokens).find(t => t.boundTouchId === touchId) || null
+}
+
+function dispatchTouchStart(touchId, point) {
+  const before = recovery.records
+  recovery = RecoveryFlow.reduce(recovery, { type: 'TOUCH_START', contactId: touchId, position: point, now: clockNow() })
+  syncLog()
+  const resolvedTokenId = Object.keys(before).find(id => before[id] && !recovery.records[id])
+  if (resolvedTokenId) {
+    // A reassign resolves to wherever the new touch landed, which is not
+    // necessarily where the token was left — snap it there so the token
+    // doesn't sit orphaned until the next move event.
+    moveToken(resolvedTokenId, point.x, point.y)
+    bindTouchToToken(touchId, resolvedTokenId)
+    render()
+    return true
+  }
+  const token = findUnboundTokenNear(point)
+  if (token) {
+    bindTouchToToken(touchId, token.id)
+    render()
+    return true
+  }
+  return false
+}
+
+function dispatchLost(tokenId, touchId) {
+  const token = tokens[tokenId]
+  const { graceMs, healRadiusPx } = cfg()
+  recovery = RecoveryFlow.reduce(recovery, {
+    type: 'CONTACT_LOST', tokenId, contactId: touchId, position: { x: token.x, y: token.y }, now: clockNow(), graceMs, healRadiusPx,
+  })
+  unbindToken(tokenId)
+  syncLog()
+  render()
+}
+
+function syncLog() {
+  if (recovery.log.length) logEl.textContent = recovery.log.slice().reverse().join('\n') + '\n' + logEl.textContent
+}
+
+document.getElementById('sim-a-brief').onclick = () => simulateBrief('tokenA')
+document.getElementById('sim-b-brief').onclick = () => simulateBrief('tokenB')
+document.getElementById('sim-a-lost').onclick = () => simulateLost('tokenA')
+document.getElementById('sim-b-lost').onclick = () => simulateLost('tokenB')
+
+function simulateBrief(tokenId) {
+  const touchId = 'sim-' + tokenId + '-' + Math.floor(Math.random() * 1000)
+  dispatchLost(tokenId, touchId)
+  const point = { x: tokens[tokenId].x, y: tokens[tokenId].y }
+  setTimeout(() => {
+    dispatchTouchStart(touchId + '-return', point)
+  }, Math.min(150, cfg().graceMs * 0.4))
+}
+
+function simulateLost(tokenId) {
+  const touchId = 'sim-' + tokenId + '-' + Math.floor(Math.random() * 1000)
+  dispatchLost(tokenId, touchId)
+  // deliberately never send a matching touch back — grace period elapses for real
+}
+
+document.getElementById('reset').onclick = () => {
+  recovery = RecoveryFlow.initialState()
+  tokens = {
+    tokenA: { id: 'tokenA', x: 160, y: 150, boundTouchId: null },
+    tokenB: { id: 'tokenB', x: 340, y: 260, boundTouchId: null },
+  }
+  logEl.textContent = ''
+  render()
+}
+
+function render() {
+  stage.innerHTML = ''
+  for (const token of Object.values(tokens)) {
+    const phase = tokenPhase(token.id)
+    const el = document.createElement('div')
+    el.className = 'token ' + (phase ? (phase === 'grace' ? 'grace' : 'menu-phase') : (token.boundTouchId != null ? 'bound' : 'unbound'))
+    el.style.left = token.x + 'px'
+    el.style.top = token.y + 'px'
+    el.textContent = token.id
+    stage.appendChild(el)
+
+    if (phase === 'grace') {
+      const record = recovery.records[token.id]
+      const remaining = RecoveryFlow.msRemaining(record, clockNow())
+      const label = document.createElement('div')
+      label.className = 'awaiting-label'
+      label.style.left = token.x + 'px'
+      label.style.top = (token.y - 20) + 'px'
+      label.style.color = '#f0b429'
+      label.textContent = Math.ceil(remaining) + 'ms — reappear nearby to heal'
+      stage.appendChild(label)
+    } else if (phase === 'menu') {
+      const menu = document.createElement('div')
+      menu.className = 'recovery-menu'
+      menu.style.left = token.x + 'px'
+      menu.style.top = token.y + 'px'
+      menu.innerHTML = `<button class="reassign">Reassign</button><button class="delete">Delete</button>`
+      menu.querySelector('.reassign').onclick = () => {
+        recovery = RecoveryFlow.reduce(recovery, { type: 'MENU_SELECT_REASSIGN', tokenId: token.id })
+        syncLog(); render()
+      }
+      menu.querySelector('.delete').onclick = () => {
+        recovery = RecoveryFlow.reduce(recovery, { type: 'MENU_SELECT_DELETE', tokenId: token.id })
+        delete tokens[token.id]
+        syncLog(); render()
+      }
+      stage.appendChild(menu)
+    } else if (phase === 'awaiting-reassign') {
+      const label = document.createElement('div')
+      label.className = 'awaiting-label'
+      label.style.left = token.x + 'px'
+      label.style.top = token.y + 'px'
+      label.textContent = 'tap anywhere to place ' + token.id
+      stage.appendChild(label)
+    }
+  }
+
+  const rows = []
+  for (const [id, type] of touchDiag) rows.push(`touch ${id}: ${type}`)
+  diagEl.textContent = rows.length ? rows.join('\n') : 'no recent touches'
+}
+
+// --- real touch handling ----------------------------------------------------
+
+function stagePoint(t) {
+  const rect = stage.getBoundingClientRect()
+  return { x: t.clientX - rect.left, y: t.clientY - rect.top }
+}
+
+stage.addEventListener('touchstart', (e) => {
+  e.preventDefault()
+  for (const t of e.changedTouches) {
+    touchDiag.set(t.identifier, 'touchstart')
+    dispatchTouchStart(t.identifier, stagePoint(t))
+  }
+  render()
+}, { passive: false })
+
+stage.addEventListener('touchmove', (e) => {
+  e.preventDefault()
+  for (const t of e.changedTouches) {
+    touchDiag.set(t.identifier, 'touchmove')
+    const token = findTokenByTouch(t.identifier)
+    if (token) moveToken(token.id, stagePoint(t).x, stagePoint(t).y)
+  }
+  render()
+}, { passive: false })
+
+stage.addEventListener('touchend', (e) => {
+  e.preventDefault()
+  for (const t of e.changedTouches) {
+    touchDiag.set(t.identifier, 'touchend')
+    const token = findTokenByTouch(t.identifier)
+    if (token) {
+      unbindToken(token.id)
+      log(`touch ${t.identifier} touchend on ${token.id} — deliberate release, no recovery`)
+    }
+  }
+  render()
+}, { passive: false })
+
+stage.addEventListener('touchcancel', (e) => {
+  e.preventDefault()
+  for (const t of e.changedTouches) {
+    touchDiag.set(t.identifier, 'touchcancel')
+    const token = findTokenByTouch(t.identifier)
+    if (token) dispatchLost(token.id, t.identifier)
+  }
+  render()
+}, { passive: false })
+
+// mouse fallback for non-touch dev testing
+let mouseTouchId = null
+stage.addEventListener('mousedown', (e) => {
+  const p = stagePoint(e)
+  mouseTouchId = 'mouse'
+  dispatchTouchStart(mouseTouchId, p)
+})
+stage.addEventListener('mousemove', (e) => {
+  if (mouseTouchId == null) return
+  const token = findTokenByTouch(mouseTouchId)
+  if (token) { moveToken(token.id, stagePoint(e).x, stagePoint(e).y); render() }
+})
+stage.addEventListener('mouseup', () => {
+  if (mouseTouchId == null) return
+  const token = findTokenByTouch(mouseTouchId)
+  if (token) { unbindToken(token.id); log(`mouse ${mouseTouchId} up on ${token.id} — deliberate release, no recovery`) }
+  mouseTouchId = null
+  render()
+})
+
+setInterval(() => {
+  const before = recovery
+  recovery = RecoveryFlow.reduce(recovery, { type: 'TICK', now: clockNow() })
+  // Only tear down/rebuild the DOM when TICK actually changed something
+  // (a grace period elapsing) — a naive unconditional re-render here was
+  // recreating the recovery-menu buttons every 60ms, so clicks landed on
+  // nodes that had already been replaced by the time the event fired.
+  if (recovery !== before || Object.values(recovery.records).some(r => r.phase === 'grace')) render()
+}, 60)
+
+render()
+</script>
+</body>
+</html>
