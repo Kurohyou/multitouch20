@@ -52,6 +52,9 @@
   fire it on demand. The diagnostics log below shows the raw event type for
   every touch, so you can see empirically what firing a mini's contact loss
   actually produces on your hardware.</p>
+  <p><b>No touchscreen handy?</b> Drag with the mouse; right-click a bound
+  token to simulate its contact being lost (a mouse has no real
+  touchcancel).</p>
 
   <label>grace period (ms)</label>
   <input type="number" id="cfg-grace" value="500" step="50" min="0">
@@ -250,8 +253,18 @@ function stagePoint(t) {
   return { x: t.clientX - rect.left, y: t.clientY - rect.top }
 }
 
+// Chromium on a touch+mouse hybrid device (this project's own dev hardware)
+// sometimes still synthesizes compatibility mousedown/mousemove/mouseup for
+// a real touch despite preventDefault() on every touch handler. Suppress the
+// mouse fallback for a short window after any real touch activity so the two
+// paths can't fight over the same token.
+let lastRealTouchAt = 0
+function markRealTouch() { lastRealTouchAt = clockNow() }
+function realTouchRecently() { return clockNow() - lastRealTouchAt < 500 }
+
 stage.addEventListener('touchstart', (e) => {
   e.preventDefault()
+  markRealTouch()
   for (const t of e.changedTouches) {
     touchDiag.set(t.identifier, 'touchstart')
     dispatchTouchStart(t.identifier, stagePoint(t))
@@ -261,6 +274,7 @@ stage.addEventListener('touchstart', (e) => {
 
 stage.addEventListener('touchmove', (e) => {
   e.preventDefault()
+  markRealTouch()
   for (const t of e.changedTouches) {
     touchDiag.set(t.identifier, 'touchmove')
     const token = findTokenByTouch(t.identifier)
@@ -271,6 +285,7 @@ stage.addEventListener('touchmove', (e) => {
 
 stage.addEventListener('touchend', (e) => {
   e.preventDefault()
+  markRealTouch()
   for (const t of e.changedTouches) {
     touchDiag.set(t.identifier, 'touchend')
     const token = findTokenByTouch(t.identifier)
@@ -284,6 +299,7 @@ stage.addEventListener('touchend', (e) => {
 
 stage.addEventListener('touchcancel', (e) => {
   e.preventDefault()
+  markRealTouch()
   for (const t of e.changedTouches) {
     touchDiag.set(t.identifier, 'touchcancel')
     const token = findTokenByTouch(t.identifier)
@@ -292,24 +308,40 @@ stage.addEventListener('touchcancel', (e) => {
   render()
 }, { passive: false })
 
-// mouse fallback for non-touch dev testing
+// Mouse fallback for dev testing without a touchscreen. Move/up are bound to
+// `window`, not `stage` — a plain element only gets `mouseup` if the cursor
+// is still over it on release, so ending a drag anywhere else (over the side
+// panel, past the stage edge) would otherwise leave the token glued to the
+// cursor forever, with no touchcancel-equivalent ever having fired to
+// explain why. Right-click a bound token to simulate its contact being lost,
+// since a mouse has no way to produce a real touchcancel.
 let mouseTouchId = null
 stage.addEventListener('mousedown', (e) => {
+  if (realTouchRecently()) return
   const p = stagePoint(e)
   mouseTouchId = 'mouse'
   dispatchTouchStart(mouseTouchId, p)
 })
-stage.addEventListener('mousemove', (e) => {
-  if (mouseTouchId == null) return
+window.addEventListener('mousemove', (e) => {
+  if (mouseTouchId == null || realTouchRecently()) return
   const token = findTokenByTouch(mouseTouchId)
   if (token) { moveToken(token.id, stagePoint(e).x, stagePoint(e).y); render() }
 })
-stage.addEventListener('mouseup', () => {
+window.addEventListener('mouseup', () => {
   if (mouseTouchId == null) return
   const token = findTokenByTouch(mouseTouchId)
-  if (token) { unbindToken(token.id); log(`mouse ${mouseTouchId} up on ${token.id} — deliberate release, no recovery`) }
+  if (token) { unbindToken(token.id); log(`mouse up on ${token.id} — deliberate release, no recovery`) }
   mouseTouchId = null
   render()
+})
+stage.addEventListener('contextmenu', (e) => {
+  e.preventDefault()
+  const p = stagePoint(e)
+  const token = Object.values(tokens).find(t => t.boundTouchId != null && Math.hypot(t.x - p.x, t.y - p.y) <= 40)
+  if (token) {
+    dispatchLost(token.id, token.boundTouchId)
+    if (token.boundTouchId === mouseTouchId) mouseTouchId = null
+  }
 })
 
 setInterval(() => {
