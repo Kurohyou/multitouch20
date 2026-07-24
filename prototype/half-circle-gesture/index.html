@@ -36,8 +36,11 @@
   <div class="row"><span>would-open (live)</span><b id="s-would">no</b></div>
   <div class="row"><span>reject reason</span><b id="s-reject">–</b></div>
   <div class="row"><span>orientation (deg)</span><b id="s-orientation">–</b></div>
+  <div class="row"><span>finger separation (px)</span><b id="s-sep">–</b></div>
 
-  <p style="font-size:12px;color:#999">Grey dot = anchor (the finger already holding the token). Drag anywhere else with the mouse to play the <i>second</i> touch. Release to finalize.</p>
+  <p style="font-size:12px;color:#999"><b>Real fingers:</b> touch and hold the grey dot with one finger (grabs the token). With a second finger, sweep a half circle around it — try it at a normal distance, then try it brushing right up against the first finger. <b>Mouse (no touchscreen):</b> the mouse always plays the second touch; the anchor only moves via the replay buttons.</p>
+
+  <div id="touch-diag" style="font-size:11px;color:#7a8090;margin-bottom:8px;"></div>
 
   <button id="p-clean">Replay: clean half-circle</button>
   <button id="p-brush">Replay: accidental brush</button>
@@ -164,6 +167,126 @@ canvas.addEventListener('mouseup', (e) => {
     log(`rejected — ${r.rejectReason}`)
   }
 })
+
+// --- real multi-touch handling ---------------------------------------------
+// One touch grabs the anchor (the "held token"); a second, distinct touch
+// plays the sweep. Anything beyond those two is ignored (out of scope here).
+
+let anchorTouchId = null
+let secondTouchId = null
+const activeTouches = new Map() // identifier -> {x, y, radiusX, radiusY, force}
+
+function touchPoint(rect, t) {
+  return { x: t.clientX - rect.left, y: t.clientY - rect.top }
+}
+
+function renderDiagnostics() {
+  const el = document.getElementById('touch-diag')
+  if (activeTouches.size === 0) {
+    el.textContent = 'no active touches'
+  } else {
+    const rows = []
+    for (const [id, t] of activeTouches) {
+      const role = id === anchorTouchId ? 'anchor' : id === secondTouchId ? 'sweep' : 'extra(ignored)'
+      const rX = t.radiusX != null ? Math.round(t.radiusX) : 'n/a'
+      const rY = t.radiusY != null ? Math.round(t.radiusY) : 'n/a'
+      rows.push(`#${id} [${role}] (${Math.round(t.x)},${Math.round(t.y)}) radius=${rX}x${rY}`)
+    }
+    el.textContent = rows.join('\n')
+  }
+
+  const sepEl = document.getElementById('s-sep')
+  if (anchorTouchId != null && secondTouchId != null && activeTouches.has(anchorTouchId) && activeTouches.has(secondTouchId)) {
+    const a = activeTouches.get(anchorTouchId)
+    const b = activeTouches.get(secondTouchId)
+    sepEl.textContent = Math.round(Math.hypot(a.x - b.x, a.y - b.y))
+  } else {
+    sepEl.textContent = '–'
+  }
+}
+
+canvas.addEventListener('touchstart', (e) => {
+  e.preventDefault()
+  if (playing) return
+  const rect = canvas.getBoundingClientRect()
+  for (const t of e.changedTouches) {
+    const p = touchPoint(rect, t)
+    activeTouches.set(t.identifier, { x: p.x, y: p.y, radiusX: t.radiusX, radiusY: t.radiusY, force: t.force })
+
+    if (anchorTouchId === null && Math.hypot(p.x - anchor.x, p.y - anchor.y) < 40) {
+      anchorTouchId = t.identifier
+      log(`touch #${t.identifier} grabbed the anchor`)
+    } else if (anchorTouchId !== null && secondTouchId === null && t.identifier !== anchorTouchId) {
+      secondTouchId = t.identifier
+      path = [p]
+      resultMarker = null
+      updatePanel(recognizer.start(p))
+      log(`touch #${t.identifier} started the sweep`)
+    } else if (t.identifier !== anchorTouchId && t.identifier !== secondTouchId) {
+      log(`touch #${t.identifier} ignored (both roles already taken)`)
+    }
+  }
+  renderDiagnostics()
+}, { passive: false })
+
+canvas.addEventListener('touchmove', (e) => {
+  e.preventDefault()
+  if (playing) return
+  const rect = canvas.getBoundingClientRect()
+  for (const t of e.changedTouches) {
+    const p = touchPoint(rect, t)
+    activeTouches.set(t.identifier, { x: p.x, y: p.y, radiusX: t.radiusX, radiusY: t.radiusY, force: t.force })
+
+    if (t.identifier === anchorTouchId) {
+      anchor.x = p.x
+      anchor.y = p.y
+    } else if (t.identifier === secondTouchId && liveResult.phase === 'tracking') {
+      path.push(p)
+      updatePanel(recognizer.move(p))
+    }
+  }
+  draw()
+  renderDiagnostics()
+}, { passive: false })
+
+function endTouch(t, cancelled) {
+  activeTouches.delete(t.identifier)
+  if (t.identifier === secondTouchId) {
+    const rect = canvas.getBoundingClientRect()
+    const p = touchPoint(rect, t)
+    const r = cancelled ? recognizer.cancel('touch-cancelled') : recognizer.end(p)
+    updatePanel(r)
+    if (r.phase === 'arc-detected') {
+      resultMarker = { x: p.x, y: p.y, orientationDeg: r.result.orientationDeg }
+      log(`ARC-DETECTED — sweep ${r.result.sweepDeg}deg, menu oriented at ${Math.round(r.result.orientationDeg)}deg`)
+    } else {
+      log(`rejected — ${r.rejectReason}`)
+    }
+    secondTouchId = null
+  } else if (t.identifier === anchorTouchId) {
+    if (secondTouchId !== null && liveResult.phase === 'tracking') {
+      updatePanel(recognizer.cancel('anchor-lost'))
+      log('anchor lost mid-sweep — recognizer aborted')
+    }
+    anchorTouchId = null
+  }
+}
+
+canvas.addEventListener('touchend', (e) => {
+  e.preventDefault()
+  if (playing) return
+  for (const t of e.changedTouches) endTouch(t, false)
+  renderDiagnostics()
+}, { passive: false })
+
+canvas.addEventListener('touchcancel', (e) => {
+  e.preventDefault()
+  if (playing) return
+  for (const t of e.changedTouches) endTouch(t, true)
+  renderDiagnostics()
+}, { passive: false })
+
+renderDiagnostics()
 
 // --- canned replays -------------------------------------------------------
 
