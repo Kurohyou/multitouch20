@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Touch-point ceiling test — Multitouch20 (#10)</title>
+<style>
+  * { box-sizing: border-box; touch-action: none; }
+  html, body {
+    margin: 0; padding: 0; height: 100%; overflow: hidden;
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: #111; color: #eee;
+    -webkit-user-select: none; user-select: none;
+  }
+  #hud {
+    position: fixed; top: 0; left: 0; right: 0;
+    padding: 12px 16px; background: rgba(0,0,0,0.75);
+    z-index: 10; pointer-events: none;
+    font-size: 15px; line-height: 1.5;
+  }
+  #hud b { color: #7ee787; }
+  #hud .warn { color: #ffa657; font-weight: bold; }
+  #hud .small { font-size: 12px; color: #999; }
+  #reset {
+    position: fixed; bottom: 16px; right: 16px; z-index: 10;
+    padding: 12px 20px; font-size: 16px; border-radius: 8px;
+    border: none; background: #58a6ff; color: #fff;
+  }
+  #surface { position: absolute; inset: 0; }
+  .dot {
+    position: absolute; width: 64px; height: 64px; margin: -32px 0 0 -32px;
+    border-radius: 50%; background: rgba(88,166,255,0.35);
+    border: 2px solid #58a6ff;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 14px; font-weight: bold; color: #fff;
+  }
+</style>
+</head>
+<body>
+<div id="hud">
+  <div><b>navigator.maxTouchPoints</b> reports: <b id="reportedMax">–</b></div>
+  <div>Active contacts right now: <b id="activeCount">0</b></div>
+  <div>Max simultaneous contacts observed: <b id="observedMax">0</b></div>
+  <div id="ceilingNote" class="small">Put down more fingers/objects than the reported number above and watch whether "active contacts" ever exceeds it.</div>
+</div>
+<div id="surface"></div>
+<button id="reset">Reset max</button>
+
+<script>
+(function () {
+  var reportedMax = (typeof navigator.maxTouchPoints === 'number') ? navigator.maxTouchPoints : -1;
+  document.getElementById('reportedMax').textContent = reportedMax >= 0 ? reportedMax : 'unsupported';
+
+  var active = new Map(); // identifier -> dot element
+  var observedMax = 0;
+  var activeCountEl = document.getElementById('activeCount');
+  var observedMaxEl = document.getElementById('observedMax');
+  var ceilingNoteEl = document.getElementById('ceilingNote');
+  var surface = document.getElementById('surface');
+
+  function updateCounts() {
+    var n = active.size;
+    activeCountEl.textContent = String(n);
+    if (n > observedMax) {
+      observedMax = n;
+      observedMaxEl.textContent = String(observedMax);
+    }
+    if (reportedMax >= 0 && observedMax > reportedMax) {
+      ceilingNoteEl.textContent = 'Observed (' + observedMax + ') exceeded the reported max (' + reportedMax + ') — the reported value is not the real ceiling on this device/browser.';
+      ceilingNoteEl.className = 'warn';
+    } else if (reportedMax >= 0 && observedMax === reportedMax) {
+      ceilingNoteEl.textContent = 'Observed contacts matched the reported max (' + reportedMax + '). Try adding one more to see if it gets dropped.';
+    }
+  }
+
+  function dotFor(touch) {
+    var el = document.createElement('div');
+    el.className = 'dot';
+    el.textContent = touch.identifier;
+    surface.appendChild(el);
+    return el;
+  }
+
+  function place(el, touch) {
+    el.style.left = touch.clientX + 'px';
+    el.style.top = touch.clientY + 'px';
+  }
+
+  function onStart(e) {
+    for (var i = 0; i < e.changedTouches.length; i++) {
+      var t = e.changedTouches[i];
+      var el = dotFor(t);
+      place(el, t);
+      active.set(t.identifier, el);
+    }
+    updateCounts();
+  }
+
+  function onMove(e) {
+    for (var i = 0; i < e.changedTouches.length; i++) {
+      var t = e.changedTouches[i];
+      var el = active.get(t.identifier);
+      if (el) place(el, t);
+    }
+  }
+
+  function onEnd(e) {
+    for (var i = 0; i < e.changedTouches.length; i++) {
+      var t = e.changedTouches[i];
+      var el = active.get(t.identifier);
+      if (el) { el.remove(); active.delete(t.identifier); }
+    }
+    updateCounts();
+  }
+
+  surface.addEventListener('touchstart', onStart, { passive: true });
+  surface.addEventListener('touchmove', onMove, { passive: true });
+  surface.addEventListener('touchend', onEnd, { passive: true });
+  surface.addEventListener('touchcancel', onEnd, { passive: true });
+
+  document.getElementById('reset').addEventListener('click', function () {
+    observedMax = 0;
+    observedMaxEl.textContent = '0';
+    ceilingNoteEl.textContent = 'Put down more fingers/objects than the reported number above and watch whether "active contacts" ever exceeds it.';
+    ceilingNoteEl.className = 'small';
+  });
+})();
+</script>
+</body>
+</html>
