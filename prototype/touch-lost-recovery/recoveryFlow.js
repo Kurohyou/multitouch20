@@ -2,18 +2,25 @@
 // This module itself is the part meant to survive: pure, no DOM, no timers of its own.
 //
 // Answers wayfinder ticket #7 (Multitouch20 spec map, #1):
-// "When a touch bound to a token is unexpectedly lost (TOUCH_CANCEL — mini
-// picked up or bumped), what recovery flow surfaces a contextual menu
-// (delete the token, or reassign it to another touch point) WITHOUT firing
-// on a brief/incidental contact loss?"
+// "When a touch bound to a token is unexpectedly lost (mini picked up or
+// bumped), what recovery flow surfaces a contextual menu (delete the token,
+// or reassign it to another touch point) WITHOUT firing on a brief/
+// incidental contact loss?"
 //
-// Builds on #5's contacts-map state model (src/touchState.prototype.js),
-// which already keeps a cancelled contact around as `phase: 'lost'` holding
-// its `boundTokenId`. This module is what decides what happens NEXT to that
-// lost contact: a grace period during which a reappearing touch near the
-// same spot heals silently (no menu ever shown — this is the "incidental
-// loss" case), and only past that grace period does a recovery menu
-// (reassign / delete) actually appear.
+// Confirmed live on real touch hardware: touchcancel cannot be triggered by
+// any real interaction — touchend is the only signal a bound contact ever
+// produces on release, whether the loss was an accidental bump or a
+// deliberate pick-up-and-move. There's no event-level way to tell those
+// apart, so every touchend on a bound contact runs through this same flow
+// (this corrects #5's original assumption that touchend was a separate,
+// immediate "deliberate release" case — see #7's resolution).
+//
+// Builds on #5's contacts-map state model (src/touchState.prototype.js).
+// This module decides what happens once a bound contact's touch ends: a
+// grace period during which a reappearing touch near the same spot heals
+// silently (no menu ever shown — this covers both an incidental bump and a
+// deliberate reposition set back down promptly), and only past that grace
+// period does a recovery menu (reassign / delete) actually appear.
 //
 // One `record` per token currently going through recovery, keyed by tokenId.
 

@@ -40,21 +40,22 @@
   <div class="tag">prototype — throwaway</div>
   <h1>Touch-lost recovery flow</h1>
   <p>
-    Touch a token to bind it (drags with it). Lift that finger normally
-    (<b>touchend</b>) and it's a deliberate release — token stays put, no
-    recovery. A <b>touchcancel</b> on a bound token starts the grace period;
-    watch the pulsing ring. Reappear nearby before it elapses and the token
-    heals silently — no menu. Let it elapse and the recovery menu appears:
-    <b>Reassign</b> (tap anywhere to move the token there) or <b>Delete</b>.
+    Touch a token to bind it (drags with it). Lifting that finger — however
+    it happens, <b>touchend</b> is the only signal a real lift ever produces
+    (confirmed on real hardware: <code>touchcancel</code> doesn't fire from
+    normal interaction) — always starts the grace period. Watch the pulsing
+    ring. Reappear nearby before it elapses and the token heals silently —
+    no menu, whether that was an accidental bump or you just resetting your
+    grip. Let it elapse and the recovery menu appears: <b>Reassign</b> (tap
+    anywhere to move the token there) or <b>Delete</b>.
   </p>
-  <p>Real <code>touchcancel</code> is browser/hardware-triggered and hard to
-  force by hand — use the simulate buttons per token if your device won't
-  fire it on demand. The diagnostics log below shows the raw event type for
-  every touch, so you can see empirically what firing a mini's contact loss
-  actually produces on your hardware.</p>
-  <p><b>No touchscreen handy?</b> Drag with the mouse; right-click a bound
-  token to simulate its contact being lost (a mouse has no real
-  touchcancel).</p>
+  <p>There's no way to tell a deliberate pick-up-and-move from an accidental
+  one at the event level, so a deliberate reposition goes through the same
+  grace period as a bump — set the mini down within the heal radius and it
+  reappears there instantly; put it down elsewhere and the menu will be
+  waiting once grace elapses, needing an explicit Reassign tap.</p>
+  <p><b>No touchscreen handy?</b> Drag with the mouse — releasing it starts
+  the grace period exactly like lifting a finger does.</p>
 
   <label>grace period (ms)</label>
   <input type="number" id="cfg-grace" value="500" step="50" min="0">
@@ -328,10 +329,11 @@ stage.addEventListener('touchend', (e) => {
   for (const t of e.changedTouches) {
     touchDiag.set(t.identifier, 'touchend')
     const token = findTokenByTouch(t.identifier)
-    if (token) {
-      unbindToken(token.id)
-      log(`touch ${t.identifier} touchend on ${token.id} — deliberate release, no recovery`)
-    }
+    // Confirmed on real hardware: touchend, not touchcancel, is what fires
+    // when a bound contact lifts — there's no separate "deliberate release"
+    // event to tell apart from an accidental one, so every lift goes
+    // through the same grace period.
+    if (token) dispatchLost(token.id, t.identifier)
   }
   render()
 }, { passive: false })
@@ -351,9 +353,8 @@ stage.addEventListener('touchcancel', (e) => {
 // `window`, not `stage` — a plain element only gets `mouseup` if the cursor
 // is still over it on release, so ending a drag anywhere else (over the side
 // panel, past the stage edge) would otherwise leave the token glued to the
-// cursor forever, with no touchcancel-equivalent ever having fired to
-// explain why. Right-click a bound token to simulate its contact being lost,
-// since a mouse has no way to produce a real touchcancel.
+// cursor forever. mouseup mirrors touchend: every release starts the grace
+// period, deliberate or not (see the panel copy above).
 let mouseTouchId = null
 stage.addEventListener('mousedown', (e) => {
   if (realTouchRecently()) return
@@ -369,18 +370,9 @@ window.addEventListener('mousemove', (e) => {
 window.addEventListener('mouseup', () => {
   if (mouseTouchId == null) return
   const token = findTokenByTouch(mouseTouchId)
-  if (token) { unbindToken(token.id); log(`mouse up on ${token.id} — deliberate release, no recovery`) }
+  if (token) dispatchLost(token.id, mouseTouchId)
   mouseTouchId = null
   render()
-})
-stage.addEventListener('contextmenu', (e) => {
-  e.preventDefault()
-  const p = stagePoint(e)
-  const token = Object.values(tokens).find(t => t.boundTouchId != null && Math.hypot(t.x - p.x, t.y - p.y) <= 40)
-  if (token) {
-    dispatchLost(token.id, token.boundTouchId)
-    if (token.boundTouchId === mouseTouchId) mouseTouchId = null
-  }
 })
 
 setInterval(() => {
